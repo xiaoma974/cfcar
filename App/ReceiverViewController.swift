@@ -2457,8 +2457,9 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
             return
         }
         let s = receiver.easyConnOutput.liveStats
+        let scalePct = Int((CfMotoTuning.contentScale * 100).rounded())
         var infoLines = [
-            String(format: "车机 %@ · %.1f fps · %.1f Mbps", s.canvasSize, s.servedFPS, s.bitrateMbps)
+            String(format: "车机 %@ · %.1f fps · %.1f Mbps · 缩放 %d%%", s.canvasSize, s.servedFPS, s.bitrateMbps, scalePct)
         ]
         if CfMotoTuning.staticPadEnabled {
             let reuse = s.padReuses > 0 ? " · 已复用 \(s.padReuses) 次" : ""

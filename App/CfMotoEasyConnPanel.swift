@@ -54,6 +54,8 @@ final class CfMotoEasyConnPanel {
     private let staticPadQualityField = CfMotoEasyConnPanel.numberField("0.15", decimal: true)
     private let allIntraSwitch = UISwitch()
     private let connectTimeoutField = CfMotoEasyConnPanel.numberField("5", decimal: false)
+    private let contentScaleSlider = UISlider()
+    private let contentScaleLabel = UILabel()
 
     /// 日志直显在这里（不做二级页面）。
     private let logView: UITextView = {
@@ -105,6 +107,12 @@ final class CfMotoEasyConnPanel {
         for toggle in [baselineSwitch, staticPadSwitch, allIntraSwitch] {
             toggle.addTarget(self, action: #selector(commitTuning), for: .valueChanged)
         }
+        contentScaleSlider.minimumValue = 0.5
+        contentScaleSlider.maximumValue = 1.0
+        contentScaleSlider.value = Float(CfMotoTuning.contentScale)
+        contentScaleSlider.addTarget(self, action: #selector(contentScaleChanged), for: .valueChanged)
+        contentScaleSlider.addTarget(self, action: #selector(contentScaleSaved), for: [.touchUpInside, .touchUpOutside])
+        updateContentScaleLabel()
     }
 
     // MARK: - 页面内容
@@ -169,6 +177,8 @@ final class CfMotoEasyConnPanel {
                     .field(CWL("补帧码率上限（Mbps）"), staticPadMaxField, placeholder: "0.8"),
                     .field(CWL("补帧画质（0.05–0.5）"), staticPadQualityField, placeholder: "0.15"),
                     .control(CWL("强制全关键帧"), allIntraSwitch),
+                    .control(CWL("内容缩放"), contentScaleSlider),
+                    .note(contentScaleLabel),
                     .note("当前：" + CfMotoTuning.summary),
                     .action(CWL("恢复默认参数"), icon: ("arrow.counterclockwise", .systemGray), destructive: true) { [weak self] in
                         self?.restoreDefaults()
@@ -187,6 +197,7 @@ final class CfMotoEasyConnPanel {
                     .note(CWL("补帧码率上限：补帧码率最高到多少；调高静止更清晰，但轻量包更大、可能过不了上面的节省门槛。")),
                     .note(CWL("补帧画质：补帧编码质量，越大越清晰、包越大（与上限/门槛互相制约）。")),
                     .note(CWL("全关键帧：每帧都是完整图，彻底消除撕裂，带宽约翻倍。")),
+                    .note(CWL("内容缩放：把 CarPlay 画面等比缩小并居中、四周留黑边，供圆形仪表屏避开边缘裁剪；编码尺寸不变。")),
                 ]),
         ]
     }
@@ -415,6 +426,26 @@ final class CfMotoEasyConnPanel {
 
     // MARK: - 写参数
 
+    @objc private func contentScaleChanged() {
+        CfMotoTuning.contentScale = Double(contentScaleSlider.value)
+        updateContentScaleLabel()
+    }
+
+    @objc private func contentScaleSaved() {
+        let pct = Int((CfMotoTuning.contentScale * 100).rounded())
+        output?.log(CWL("内容缩放改为 \(pct)%（下一帧画面即生效）"))
+    }
+
+    private func updateContentScaleLabel() {
+        let pct = Int((CfMotoTuning.contentScale * 100).rounded())
+        contentScaleLabel.text = pct >= 100
+            ? CWL("内容占满画布（100%），圆形屏会裁掉四角")
+            : CWL("内容占画布 \(pct)%，居中、四周留黑边，圆形屏不裁内容")
+        contentScaleLabel.font = .preferredFont(forTextStyle: .footnote)
+        contentScaleLabel.textColor = .secondaryLabel
+        contentScaleLabel.numberOfLines = 0
+    }
+
     @objc private func commitTuning() {
         if let value = number(bitrateField) { CfMotoTuning.bitrateMbps = value }
         if let value = Int((fpsField.text ?? "").trimmingCharacters(in: .whitespaces)) { CfMotoTuning.frameRate = value }
@@ -465,6 +496,8 @@ final class CfMotoEasyConnPanel {
         staticPadQualityField.text = trimmed(CfMotoTuning.staticPadQuality, digits: 2)
         allIntraSwitch.isOn = CfMotoTuning.allIntra
         connectTimeoutField.text = "\(CfMotoTuning.connectTimeoutMinutes)"
+        contentScaleSlider.value = Float(CfMotoTuning.contentScale)
+        updateContentScaleLabel()
         portField.text = "\(CfMotoEasyConnOutput.probePort)"
     }
 

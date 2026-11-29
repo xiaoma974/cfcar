@@ -1048,7 +1048,9 @@ final class CfMotoVideoSource: VideoFrameSource, @unchecked Sendable {
             // may never come from CarPlay.
             let stale = now - lastKeyframe >= max(0.2, encoderSettings.keyframeIntervalSeconds)
             let keyframeWanted = force || allIntraOn || lock.withLock { waitingForIDR } || stale
-            try encoder.encode(try fitted(image, width: canvas.width, height: canvas.height),
+            // image 已经由 process() 完成 letterbox / 内容缩放（fittedBuffer），这里直接编码，
+            // 避免二次缩放。
+            try encoder.encode(image,
                                presentationTime: CMTime(seconds: now, preferredTimescale: 1_000_000),
                                forceKeyframe: keyframeWanted)
             encoder.complete()
@@ -1101,9 +1103,18 @@ final class CfMotoVideoSource: VideoFrameSource, @unchecked Sendable {
         return buffer
     }
 
-    /// Letterboxes the CarPlay picture into the exact canvas the dash negotiated.
+    /// Letterboxes the CarPlay picture into the exact canvas the dash negotiated, optionally
+    /// shrinking it by `CfMotoTuning.contentScale` and centring it with black borders (round-dash
+    /// safe area). The encoder still produces the full canvas size, so the SPS stays compliant.
     private func fitted(_ image: CVPixelBuffer, width: Int, height: Int) throws -> CVPixelBuffer {
-        if CVPixelBufferGetWidth(image) == width, CVPixelBufferGetHeight(image) == height { return image }
+        let scale = CfMotoTuning.contentScale
+        // 目标内容尺寸 = 画布 × 缩放系数（向下取 16 倍数）。
+        let contentW = max(16, (Int(Double(width) * scale) / 16) * 16)
+        let contentH = max(16, (Int(Double(height) * scale) / 16) * 16)
+        // 100% 且尺寸一致：直接用原画面，不做任何缩放（原行为）。
+        if scale >= 0.999, CVPixelBufferGetWidth(image) == width, CVPixelBufferGetHeight(image) == height {
+            return image
+        }
         var buffer: CVPixelBuffer?
         let status = CVPixelBufferCreate(kCFAllocatorDefault, width, height, kCVPixelFormatType_32BGRA,
                                          [kCVPixelBufferIOSurfacePropertiesKey: [:]] as CFDictionary, &buffer)
@@ -1111,8 +1122,9 @@ final class CfMotoVideoSource: VideoFrameSource, @unchecked Sendable {
             throw ConfigurationError("CFMOTO: cannot allocate \(width)x\(height) canvas (\(status))")
         }
         let source = CIImage(cvPixelBuffer: image)
-        let scale = min(CGFloat(width) / source.extent.width, CGFloat(height) / source.extent.height)
-        let scaled = source.transformed(by: CGAffineTransform(scaleX: scale, y: scale))
+        // 把 CarPlay 画面等比缩到内容尺寸，再居中放到画布（四周黑边）。
+        let fit = min(CGFloat(contentW) / source.extent.width, CGFloat(contentH) / source.extent.height)
+        let scaled = source.transformed(by: CGAffineTransform(scaleX: fit, y: fit))
         let placed = scaled.transformed(by: CGAffineTransform(
             translationX: (CGFloat(width) - scaled.extent.width) / 2,
             y: (CGFloat(height) - scaled.extent.height) / 2))
