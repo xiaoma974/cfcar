@@ -1,4 +1,4 @@
-﻿// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: AGPL-3.0-only
 //
 // User-chosen mapping from the motorcycle's handlebar buttons to CarPlay controls.
 //
@@ -94,7 +94,7 @@ enum HandlebarMapping {
         .arrowUpShort: .knobPrevious,
         .arrowDownShort: .knobNext,
         .arrowUpDouble: .select,
-        .arrowDownDouble: .back,
+        .arrowDownDouble: .home,
         .arrowUpLong: .none,
         .arrowDownLong: .none,
         .setLong: .none,

@@ -2408,6 +2408,11 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
         guard running else { return }
         videoSurface.resumeAfterBackground(skippedFrames: skippedLocalVideo)
         skippedLocalVideo = false
+        // EasyConn 解码器在后台丢参考帧：回前台先标记回前台、再要关键帧重建（对齐 stable-1.0.82）。
+        if outputMode == .cfmotoEasyConn {
+            receiver.easyConnOutput.setBackgrounded(false)
+            receiver.easyConnOutput.resynchronize()
+        }
     }
     @objc private func foregrounded() {
         ensureInstrumentAutoStartTimer()
@@ -2425,6 +2430,8 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
         updateCheckTask?.cancel()
         receiverBrowser.stop()
         guard running else { return }
+        // iOS 在后台撤销硬件编码器：先通知 EasyConn 引擎，避免回前台报 -12903（对齐 stable-1.0.82）。
+        if outputMode == .cfmotoEasyConn { receiver.easyConnOutput.setBackgrounded(true) }
         // willResignActive may have failed to start it (e.g. the session was busy); try once more
         // before deciding the session cannot survive in the background.
         if keepAliveSwitch.isOn, !keepAlive.isRunning, keepAlive.start() { log(CWL("后台保持在进入后台时重试成功")) }
@@ -2887,17 +2894,17 @@ extension ReceiverViewController {
             return .control(gesture.title, icon: ("command", .systemIndigo), menu)
         }
         return SettingsSection(CWL("按键映射"),
-            footer: CWL("左边是车把动作，右边是要发给 CarPlay 的操作。默认：▲▼单击切换菜单、▲双击确认、▼双击返回。改动下次按键立即生效。"), rows)
+            footer: CWL("左边是车把动作，右边是要发给 CarPlay 的操作。默认：▲▼单击切换菜单、▲双击确认、▼双击主页。改动下次按键立即生效。"), rows)
     }
 
     private func handlebarTimingSection() -> SettingsSection {
-        handlebarDoubleWindowField.keyboardType = .decimalPad
+        handlebarDoubleWindowField.keyboardType = .numberPad
         handlebarDoubleWindowField.textAlignment = .right
-        handlebarDoubleWindowField.text = String(format: "%.2f", HandlebarMapping.doubleTapWindow)
-        handlebarDoubleWindowField.placeholder = "0.20"
+        handlebarDoubleWindowField.text = String(format: "%.0f", HandlebarMapping.doubleTapWindow * 1000)
+        handlebarDoubleWindowField.placeholder = "300"
         return SettingsSection(CWL("双击延迟"),
-            footer: CWL("两次按键间隔小于这个时间就算双击，单位秒。默认 0.20 秒，改大更容易出双击。"), [
-                .field(CWL("双击间隔（秒）"), handlebarDoubleWindowField, placeholder: "0.20"),
+            footer: CWL("两次按键间隔小于这个时间就算双击，单位毫秒。默认 300 毫秒，改大更容易出双击。"), [
+                .field(CWL("双击间隔（毫秒）"), handlebarDoubleWindowField, placeholder: "300"),
                 .action(CWL("恢复默认映射与延迟"), icon: ("arrow.counterclockwise", .systemGray)) { [weak self] in
                     HandlebarMapping.reset()
                     self?.reloadVisibleSettings()
@@ -2921,10 +2928,10 @@ extension ReceiverViewController {
 
     @objc private func handlebarDoubleWindowChanged() {
         let raw = handlebarDoubleWindowField.text?.replacingOccurrences(of: ",", with: ".") ?? ""
-        if let v = Double(raw.trimmingCharacters(in: .whitespaces)), v >= 0.1, v <= 3.0 {
-            HandlebarMapping.doubleTapWindow = v
+        if let ms = Double(raw.trimmingCharacters(in: .whitespaces)), ms >= 100, ms <= 3000 {
+            HandlebarMapping.doubleTapWindow = ms / 1000
         }
-        handlebarDoubleWindowField.text = String(format: "%.2f", HandlebarMapping.doubleTapWindow)
+        handlebarDoubleWindowField.text = String(format: "%.0f", HandlebarMapping.doubleTapWindow * 1000)
     }
 
     @objc private func handlebarTargetVolumeChanged() {
@@ -3540,14 +3547,11 @@ extension ReceiverViewController {
                 easyConnPanel.onChange = { [weak self] in
                     (self?.settingsNavigation?.topViewController as? SettingsPageController)?.reload()
                 }
-                var sections = easyConnPanel.sections()
-                sections.append(SettingsSection(CWL("车把按键"), footer: CWL("锁屏时用车把音量键控制 CarPlay：单击切换、双击确认/返回，音量自动拨回目标值。"), [
-                    .page(CWL("车把按键"), icon: ("dot.radiowaves.left.and.right", .systemIndigo),
-                          detail: { [weak self] in self?.handlebarProbe.isRunning == true ? CWL("已开启") : CWL("已关闭") }) { [weak self] in
-                        self?.handlebarPage() ?? UIViewController()
-                    }
-                ]))
-                return sections
+                easyConnPanel.handlebarRow = .page(CWL("车把按键"), icon: ("dot.radiowaves.left.and.right", .systemIndigo),
+                      detail: { [weak self] in self?.handlebarProbe.isRunning == true ? CWL("已开启") : CWL("已关闭") }) { [weak self] in
+                    self?.handlebarPage() ?? UIViewController()
+                }
+                return easyConnPanel.sections()
             case .ninebot, .ninebotSeven, .ninebot43:
                 let fiveInch = outputMode == .ninebot
                 let startup = ninebotInstructions

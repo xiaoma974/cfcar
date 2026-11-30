@@ -29,6 +29,8 @@ final class CfMotoEasyConnPanel {
     var onChange: (() -> Void)?
     /// 分享日志文件时的宿主。
     var presenter: () -> UIViewController? = { nil }
+    /// 车把按键入口行，由宿主（ReceiverViewController）注入，插在「测试图案」下方。
+    var handlebarRow: SettingsRow?
 
     private let portField: UITextField = {
         let field = UITextField()
@@ -84,7 +86,6 @@ final class CfMotoEasyConnPanel {
         view.layer.cornerRadius = 10
         view.clipsToBounds = true
         view.textContainerInset = UIEdgeInsets(top: 8, left: 8, bottom: 8, right: 8)
-        view.heightAnchor.constraint(equalToConstant: 96).isActive = true
         return view
     }()
 
@@ -144,6 +145,7 @@ final class CfMotoEasyConnPanel {
                     .action(testPatternTitle, icon: testPatternIcon, detail: { [weak self] in self?.testPatternDetail }) { [weak self] in
                         self?.toggleTestPattern()
                     },
+                ] + (handlebarRow.map { [$0] } ?? []) + [
                     .view(infoBox),
                     .view(logView),
                     .action(CWL("浏览器打开实时日志"), icon: ("safari", .systemBlue),

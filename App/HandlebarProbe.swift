@@ -152,7 +152,7 @@ final class HandlebarProbe: @unchecked Sendable {
             _ = self.ensureVolumeView()
         }
         startVolumeObservation()
-        onLog?("[车把] 已启用：目标音量 \(Self.targetVolumePercent)% · 拨回方式=\(VolumeRestore.selected.title)")
+        onLog?("[车把] 已启用：目标音量 \(Self.targetVolumePercent)%")
     }
 
     func stop() {

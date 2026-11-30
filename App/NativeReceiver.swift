@@ -6,6 +6,13 @@ import CoreGraphics
 final class NativeReceiver {
     private let queue = DispatchQueue(label: "TDSCarKit.receiver")
     private var listener: NWListener?
+    /// Fires if a fresh listener has not reached .ready: binding can stall without ever
+    /// reporting .failed, and then onReady is never called and the UI waits for ever.
+    private var readyDeadline: DispatchWorkItem?
+    /// Last /feedback seen. The iPhone sends it every two seconds for the whole session; a gap is
+    /// the one reliable sign that a connected CarPlay session has actually stopped.
+    private var lastFeedbackAt: Date?
+    private var feedbackCount = 0
     private var connections: [UUID: NWConnection] = [:]
     private var sessions: [UUID: SessionState] = [:]
     /// Access units handed to the main thread but not yet consumed. Over the limit, the local
@@ -279,6 +286,7 @@ final class NativeReceiver {
                 case .ready:
                     guard let actualPort = candidate.port?.rawValue else { self.fail(CWL("监听器未获得端口")); return }
                     self.log(CWL("原生 RTSP 监听器已在端口 {1} 就绪", [String(describing: actualPort)]))
+                    self.readyDeadline?.cancel(); self.readyDeadline = nil
                     let advertiseDiscovery = self.airPlayIdentity != nil
                     DispatchQueue.main.async { [weak self] in
                         guard let self else { return }
@@ -298,6 +306,16 @@ final class NativeReceiver {
                         candidate.cancel(); self.listener = nil
                         self.listen(configuration: configuration, identity: identity, port: nil, onReady: onReady)
                     } else { self.fail(CWL("监听器失败：{1}", [String(describing: error.localizedDescription)])) }
+                case .waiting(let error):
+                    // A listener that cannot bind reports .waiting, not .failed, and never becomes
+                    // .ready on its own. Swallowing it left onReady uncalled and the app sat on
+                    // "正在启动本机 CarPlay" with nothing in the log.
+                    self.log(CWL("监听器等待中：{1}", [String(describing: error.localizedDescription)]))
+                    if port != nil, case .posix(.EADDRINUSE) = error {
+                        self.log(CWL("端口 {1} 仍被占用，改用任意端口", [String(describing: port!)]))
+                        candidate.cancel(); self.listener = nil
+                        self.listen(configuration: configuration, identity: identity, port: nil, onReady: onReady)
+                    }
                 default: break
                 }
             }
@@ -322,6 +340,23 @@ final class NativeReceiver {
                 }
                 connection.start(queue: self.queue)
             }
+            // Binding can stall without ever reporting .failed - typically while the previous
+            // listener still holds the port. Give it five seconds, then fall back to any port, so a
+            // start can never sit on "正在启动本机 CarPlay" for ever.
+            readyDeadline?.cancel()
+            let deadline = DispatchWorkItem { [weak self, weak candidate] in
+                guard let self, let candidate, self.listener === candidate,
+                      self.generation == generation else { return }
+                self.log(CWL("监听器 5 秒未就绪（端口可能仍被占用）"))
+                candidate.cancel(); self.listener = nil
+                if port != nil {
+                    self.listen(configuration: configuration, identity: identity, port: nil, onReady: onReady)
+                } else {
+                    self.fail(CWL("监听器 5 秒未就绪，无法启动"))
+                }
+            }
+            readyDeadline = deadline
+            queue.asyncAfter(deadline: .now() + 5, execute: deadline)
             candidate.start(queue: queue)
         } catch let error as NWError {
             if port != nil, case .posix(.EADDRINUSE) = error {
@@ -329,6 +364,17 @@ final class NativeReceiver {
                 listen(configuration: configuration, identity: identity, port: nil, onReady: onReady)
             } else { fail(CWL("无法创建监听器：{1}", [String(describing: error.localizedDescription)])) }
         } catch { fail(CWL("无法创建监听器：{1}", [String(describing: error)])) }
+    }
+    private func noteFeedback() {
+        let now = Date()
+        if let last = lastFeedbackAt {
+            let gap = now.timeIntervalSince(last)
+            if gap > 6 { log(CWL("[警告] CarPlay 心跳中断 {1} 秒后恢复（/feedback）", [String(Int(gap))])) }
+        } else {
+            log(CWL("CarPlay 心跳已建立：iPhone 每 2 秒发一次 /feedback"))
+        }
+        lastFeedbackAt = now
+        feedbackCount += 1
     }
     private func fail(_ message: String) {
         log(message); stopOnQueue()
@@ -395,12 +441,14 @@ final class NativeReceiver {
         keyframeLastSent = .now()
         guard media.requestKeyFrame() else { return }
         if keyframeAttempts == 1 { log(CWL("已请求关键帧（{1}）", [String(describing: keyframeReason)])) }
-        guard keyframeAttempts < 8 else {
-            log(CWL("iPhone 未响应关键帧请求（已重试 {1} 次），等待自然关键帧", [String(describing: keyframeAttempts)]))
-            keyframeWantedSince = nil; return
-        }
+        // Keep asking instead of giving up: this is the only way to recover without a reconnect,
+        // and it is exactly what is needed after the app returns from the background (iOS stops
+        // feeding video, the decoder loses its references, and a frozen dash looks like a live
+        // stream). The interval widens so a dash-facing session does not spam the request channel.
+        let interval: TimeInterval = keyframeAttempts < 8 ? 1 : 3
+        if keyframeAttempts == 8 { log(CWL("关键帧仍未到达，改为每 3 秒重试，直到收到为止")) }
         let run = generation
-        queue.asyncAfter(deadline: .now() + 1) { [weak self] in
+        queue.asyncAfter(deadline: .now() + interval) { [weak self] in
             guard let self, self.generation == run, self.keyframeWantedSince != nil else { return }
             self.sendKeyFrameRequest()
         }
@@ -415,7 +463,11 @@ final class NativeReceiver {
         (try? AnnexB.units(in: accessUnit))?.contains { codec.isRandomAccess($0) } ?? false
     }
     private func stopOnQueue() {
+        // The heartbeat belongs to one CarPlay session; without this the gap across a stop/start
+        // was reported as a 30-plus second "heartbeat lost".
+        lastFeedbackAt = nil
         DispatchQueue.main.async { [weak self] in self?.discoveryService?.stop(); self?.discoveryService = nil }
+        readyDeadline?.cancel(); readyDeadline = nil
         generation = UUID(); listener?.cancel(); listener = nil
         videoOutput.stop()
         carLife.stop()
@@ -470,7 +522,10 @@ final class NativeReceiver {
                     while true {
                         let plaintext = try state.cipher?.receive(input) ?? input
                         guard let request = try state.parser.append(plaintext, maximumRequests: 1).first else { break }
-                        self.log(CWL("{1} {2} [{3} 字节]", [String(describing: request.method), String(describing: request.target.prefix(100)), String(describing: request.body.count)]))
+                        // /feedback 每 2 秒一次，单独处理（见 noteFeedback），否则一小时 1800 行噪音。
+                        if request.target != "/feedback" {
+                            self.log(CWL("{1} {2} [{3} 字节]", [String(describing: request.method), String(describing: request.target.prefix(100)), String(describing: request.body.count)]))
+                        }
                         let response = try self.respond(request, state: state, configuration: configuration, identity: identity)
                         let encoded = response.encoded(for: request)
                         let wire = try state.cipher?.encrypt(encoded) ?? encoded
@@ -597,6 +652,7 @@ final class NativeReceiver {
             log(CWL("已生成 MFiSAP 响应，正在等待 iPhone 接受"))
             return RTSPResponse(body: body)
         case ("POST", "/feedback"):
+            noteFeedback()
             if let feedback = try state.media?.feedback() {
                 return RTSPResponse(body: feedback, contentType: "application/x-apple-binary-plist")
             }

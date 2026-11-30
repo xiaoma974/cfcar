@@ -130,6 +130,11 @@ final class CfMotoEasyConnOutput {
         engine.resynchronizeVideo()
     }
 
+    /// 前后台切换：iOS 在后台会撤销硬件编码器，进后台先通知引擎，回前台再重建（对齐 stable-1.0.82）。
+    func setBackgrounded(_ value: Bool) {
+        engine.setBackgrounded(value)
+    }
+
     var liveStats: CfMotoLiveStats { engine.liveStats }
     var logDump: String { engine.logDump }
 
