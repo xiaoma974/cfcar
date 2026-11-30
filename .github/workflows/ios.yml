@@ -27,8 +27,9 @@ env:
 
 jobs:
   build:
-    # macos-15 ships Xcode 16 (iOS 18 SDK), which satisfies the iOS 17 platform requirement.
-    runs-on: macos-15
+    # macos-15-intel (x64) keeps the free-tier minutes usable: arm64 runners bill 10x,
+    # and the 200 min/mo free macOS allowance is gone after ~20 arm64 minutes.
+    runs-on: macos-15-intel
     timeout-minutes: 40
 
     steps:
