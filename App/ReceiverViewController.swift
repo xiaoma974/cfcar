@@ -2921,7 +2921,7 @@ extension ReceiverViewController {
 
     @objc private func handlebarDoubleWindowChanged() {
         let raw = handlebarDoubleWindowField.text?.replacingOccurrences(of: ",", with: ".") ?? ""
-        if let v = Double(raw.trimmingCharacters(in: .whitespaces)), v >= 0.1, v <= 1.0 {
+        if let v = Double(raw.trimmingCharacters(in: .whitespaces)), v >= 0.1, v <= 3.0 {
             HandlebarMapping.doubleTapWindow = v
         }
         handlebarDoubleWindowField.text = String(format: "%.2f", HandlebarMapping.doubleTapWindow)

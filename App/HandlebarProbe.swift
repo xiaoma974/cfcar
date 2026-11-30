@@ -251,9 +251,11 @@ final class HandlebarProbe: @unchecked Sendable {
             return
         }
 
-        // 第一次：憋住不拨回，等双击窗口结束再决定单击/双击。
+        // 第一次：立即拨回（避免音量憋在高位、HUD 拖长导致第二次 KVO 延迟），
+        // 同时记录时间，等双击窗口结束再决定单击/双击。
         lastArrow[direction] = now
         cancelPendingSingle(direction)
+        restoreToTargetVolume()
         let d = direction
         let timer = Timer(timeInterval: HandlebarMapping.doubleTapWindow, repeats: false) { [weak self] _ in
             guard let self else { return }
