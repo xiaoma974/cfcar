@@ -22,6 +22,8 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
     private let handlebarTargetVolumeSlider = UISlider()
     private let handlebarTargetVolumeLabel = UILabel()
     private let antBMS = ANTBMSController()
+    private let bsdRadar = BsdRadarBLE()
+    private let bsdOverlay = BsdRadarOverlay()
     private let bluetooth = BLEBootstrap()
     private let sameDevice = SameDeviceProbe()
     private let transportProbe = DirectAccessoryTransport()
@@ -815,6 +817,13 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
             self?.receiver.setBMSOverlay(image, configuration: configuration)
         }
         antBMS.attach(to: videoSurface)
+        // BSD 盲区雷达：BLE 预警 → 渲染叠加图 → 春风 EasyConn 视频源（编码前合成）。
+        bsdRadar.onWarning = { [weak self] warning in
+            guard let self else { return }
+            self.receiver.setBsdRadarOverlay(self.bsdOverlay.render(warning))
+        }
+        bsdRadar.onState = { [weak self] state in self?.log("BSD雷达：" + state) }
+        bsdRadar.start()
         videoSurface.onLog = { [weak self] in self?.log($0) }
         videoSurface.onKeyframeNeeded = { [weak self] reason in
             guard let self else { return }

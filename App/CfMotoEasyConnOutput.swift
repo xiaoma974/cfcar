@@ -19,6 +19,7 @@
 //   2. 端口测试 / 测试图案的开关落到 1.0.83 的 `testDashPort` / `startTestPattern`；
 //   3. 给 `NativeReceiver` 提供 `start(...)` 入口；不再保留 1.0.6 的 `phone` / `maxBitrate` / `maxFps` 死参数。
 
+import CoreGraphics
 import Dispatch
 import Foundation
 
@@ -116,6 +117,11 @@ final class CfMotoEasyConnOutput {
     /// 只切画面源、不起链路（供内部/调试使用）。
     func setTestPattern(_ on: Bool) {
         engine.setTestPattern(on)
+    }
+
+    /// 设置 BSD 盲区雷达叠加图（透明底，nil 清除），合成进下一次编码的 CarPlay 画面。
+    func setOverlay(_ image: CGImage?) {
+        engine.setOverlay(image)
     }
 
     var testPatternEnabled: Bool { engine.testPattern }

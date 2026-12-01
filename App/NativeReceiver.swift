@@ -117,6 +117,13 @@ final class NativeReceiver {
         }
     }
 
+    /// BSD 盲区雷达叠加图：进春风 EasyConn 的视频源（合成到编码前的 CarPlay 画面）。
+    func setBsdRadarOverlay(_ image: CGImage?) {
+        queue.async { [weak self] in
+            self?.cfmotoEasyConn.setOverlay(image)
+        }
+    }
+
     func start(configuration: ReceiverConfiguration, identity: AccessoryIdentity, advertise: Bool = true,
                preferredViewer: UUID? = nil) {
         let listening = onListening

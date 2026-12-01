@@ -71,6 +71,8 @@ final class CfMotoVideoSource: VideoFrameSource, @unchecked Sendable {
     /// the software renderer), which cost ~100 ms per pull when idle repeats re-scaled the same
     /// picture; do it once per new picture instead.
     private var fittedBuffer: CVPixelBuffer?
+    /// BSD 盲区雷达叠加图（透明底），在 letterbox 缩放后 composited 进画布。nil 表示不叠加。
+    private var overlay: CIImage?
     /// Last keyframe access unit, resent when a pull finds nothing new: no encoding, and a dash
     /// that lost its reference frames can always resume on it.
     private var lastKeyframeAU: Data?
@@ -307,6 +309,30 @@ final class CfMotoVideoSource: VideoFrameSource, @unchecked Sendable {
         old?.invalidate()
         stalePadForTuning?.invalidate()
         log?("CFMOTO 画面参数已应用：\(CfMotoTuning.fullSummary)（编码器已重建）")
+    }
+
+    /// 设置 BSD 盲区雷达叠加图（透明底 CGImage，nil 清除）。下一次画面 letterbox 时合成进去。
+    func setOverlay(_ image: CGImage?) {
+        let newOverlay = image.map { CIImage(cgImage: $0) }
+        lock.lock()
+        overlay = newOverlay
+        let latest = latestImage
+        let currentCanvas = canvas
+        lock.unlock()
+        if let latest, let currentCanvas {
+            // 有画面就立即用新 overlay 重新合成并标记脏：静态画面（CarPlay 不产新帧）下
+            // 盲区预警变化也必须刷新，否则拉帧会一直复用旧关键帧。
+            if let rebuilt = try? fitted(latest, width: currentCanvas.width, height: currentCanvas.height) {
+                lock.lock()
+                fittedBuffer = rebuilt
+                pictureDirty = true
+                lock.unlock()
+            }
+        } else {
+            lock.lock()
+            fittedBuffer = nil
+            lock.unlock()
+        }
     }
 
     init(queueCapacity: Int = 3) {
@@ -1138,8 +1164,10 @@ final class CfMotoVideoSource: VideoFrameSource, @unchecked Sendable {
         // 目标内容尺寸 = 画布 × 缩放系数（向下取 16 倍数）。
         let contentW = max(16, (Int(Double(width) * scale) / 16) * 16)
         let contentH = max(16, (Int(Double(height) * scale) / 16) * 16)
-        // 100% 且尺寸一致：直接用原画面，不做任何缩放（原行为）。
-        if scale >= 0.999, CVPixelBufferGetWidth(image) == width, CVPixelBufferGetHeight(image) == height {
+        let activeOverlay = lock.withLock { overlay }
+        // 100% 且尺寸一致、也没有叠加图：直接用原画面，不做任何缩放（原行为）。
+        if scale >= 0.999, activeOverlay == nil,
+           CVPixelBufferGetWidth(image) == width, CVPixelBufferGetHeight(image) == height {
             return image
         }
         var buffer: CVPixelBuffer?
@@ -1155,9 +1183,28 @@ final class CfMotoVideoSource: VideoFrameSource, @unchecked Sendable {
         let placed = scaled.transformed(by: CGAffineTransform(
             translationX: (CGFloat(width) - scaled.extent.width) / 2,
             y: (CGFloat(height) - scaled.extent.height) / 2))
-        context.render(placed, to: buffer, bounds: CGRect(x: 0, y: 0, width: width, height: height),
+        let bounds = CGRect(x: 0, y: 0, width: width, height: height)
+        let canvas: CIImage
+        if let activeOverlay {
+            canvas = Self.composite(activeOverlay, over: placed, in: bounds)
+        } else {
+            canvas = placed
+        }
+        context.render(canvas, to: buffer, bounds: bounds,
                        colorSpace: CGColorSpaceCreateDeviceRGB())
         return buffer
+    }
+
+    /// 把 BSD 盲区条放到画布底部居中（CIImage 左下原点，y 小 = 画面底部）。
+    private static func composite(_ overlay: CIImage, over canvas: CIImage, in bounds: CGRect) -> CIImage {
+        let margin = max(6, bounds.width * 0.01)
+        let overlayWidth = bounds.width * 0.72
+        let scale = overlayWidth / max(1, overlay.extent.width)
+        let scaled = overlay.transformed(by: CGAffineTransform(scaleX: scale, y: scale))
+        let positioned = scaled.transformed(by: CGAffineTransform(
+            translationX: (bounds.midX - scaled.extent.width / 2) - scaled.extent.minX,
+            y: margin - scaled.extent.minY))
+        return positioned.composited(over: canvas).cropped(to: bounds)
     }
 }
 /// Carries one decoder output from VideoToolbox's callback thread back to the caller.

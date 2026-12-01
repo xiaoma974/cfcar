@@ -1,0 +1,272 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//
+// BSD 盲区雷达 BLE 客户端：连接 ESP32-S3 盲区雷达（BSD-XXXX），订阅运行状态与目标轨迹，
+// 把「左 / 右 / 尾灯预警 + 最近目标距离」交给上层叠加到 CarPlay 画面。
+//
+// 协议见 esp 源码 `基于3.0的BLE方案和双客户端源码/BLE_PROTOCOL.md`（固件 1.6.0，BLE 协议 v2）：
+//   - 服务 8E7A0000-5C2D-4B7A-9F31-7D1B5D300001
+//   - Status 8E7A0003-…（Read + Notify，10 字节）：flags bit1/2/3 = 左/尾/右灯
+//   - Tracks 8E7A0004-…（Notify，分包）：目标 id/区域/危险等级/距离/速度/x/y
+//
+// 只连用户显式选中的设备，不做「第一个 BSD 设备自动配对」。扫描时按服务 UUID 过滤，
+// 连接后仍以设备名 `BSD-` 前缀二次确认，避免连到同服务的其它外设。
+
+import CoreBluetooth
+import Foundation
+
+final class BsdRadarBLE: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
+    struct Warning: Equatable {
+        var radarOnline = false
+        var left = false
+        var right = false
+        var tail = false
+        /// 最近的左侧目标距离（米，nil 表示没有）。
+        var leftDistance: Int?
+        /// 最近的右侧目标距离（米，nil 表示没有）。
+        var rightDistance: Int?
+        /// 最近的正后方目标距离（米，nil 表示没有）。
+        var tailDistance: Int?
+        /// 最近的目标危险等级（0 无，1 远，2 中，3 近）。
+        var level: Int = 0
+    }
+
+    struct Track {
+        var zone: Int          // 0 左，1 中，2 右
+        var level: Int         // 1 远，2 中，3 近
+        var distance: Int      // 米
+    }
+
+    /// 每收到一次 Status 通知就回调一次（主线程）。
+    var onWarning: ((Warning) -> Void)?
+    /// 连接/扫描状态文案（主线程）。
+    var onState: ((String) -> Void)?
+
+    private enum UUIDs {
+        static let service = CBUUID(string: "8E7A0000-5C2D-4B7A-9F31-7D1B5D300001")
+        static let status = CBUUID(string: "8E7A0003-5C2D-4B7A-9F31-7D1B5D300001")
+        static let tracks = CBUUID(string: "8E7A0004-5C2D-4B7A-9F31-7D1B5D300001")
+    }
+
+    private let queue = DispatchQueue(label: "CarWithin.bsd.ble")
+    private var central: CBCentralManager?
+    private var peripheral: CBPeripheral?
+    private var statusCharacteristic: CBCharacteristic?
+    private var tracksCharacteristic: CBCharacteristic?
+    private var started = false
+    private var connecting = false
+    private var connected = false
+    /// Tracks 按 sequence 重组的分包缓冲。
+    private var pendingTracks: (sequence: UInt8, parts: [UInt8: Data])?
+    private var lastWarning = Warning()
+
+    override init() {
+        super.init()
+        central = CBCentralManager(delegate: self, queue: queue)
+    }
+
+    // MARK: - 对外接口
+
+    func start() {
+        queue.async { [self] in
+            started = true
+            beginScan()
+        }
+    }
+
+    func stop() {
+        queue.async { [self] in
+            started = false
+            connecting = false
+            connected = false
+            central?.stopScan()
+            if let peripheral {
+                peripheral.delegate = nil
+                central?.cancelPeripheralConnection(peripheral)
+            }
+            peripheral = nil
+            statusCharacteristic = nil
+            tracksCharacteristic = nil
+            pendingTracks = nil
+            lastWarning = Warning()
+        }
+    }
+
+    // MARK: - 扫描与连接
+
+    private func beginScan() {
+        guard started else { return }
+        guard let central, central.state == .poweredOn else {
+            if central?.state != .unknown && central?.state != .resetting {
+                report("请开启蓝牙并允许 CarWithin 使用蓝牙")
+            }
+            return
+        }
+        if let peripheral, peripheral.state == .connected {
+            return
+        }
+        if connected { return }
+        report("正在扫描 BSD 盲区雷达…")
+        central.scanForPeripherals(withServices: [UUIDs.service],
+                                   options: [CBCentralManagerScanOptionAllowDuplicatesKey: false])
+    }
+
+    func centralManagerDidUpdateState(_ central: CBCentralManager) {
+        if central.state == .poweredOn { beginScan() }
+    }
+
+    func centralManager(_ central: CBCentralManager, didDiscover peripheral: CBPeripheral,
+                        advertisementData: [String: Any], rssi RSSI: NSNumber) {
+        guard started, self.peripheral == nil else { return }
+        let name = peripheral.name ?? advertisementData[CBAdvertisementDataLocalNameKey] as? String ?? ""
+        guard name.uppercased().hasPrefix("BSD-") else { return }
+        central.stopScan()
+        self.peripheral = peripheral
+        peripheral.delegate = self
+        connecting = true
+        report("已发现 \(name)，连接中…")
+        central.connect(peripheral)
+    }
+
+    func centralManager(_ central: CBCentralManager, didConnect peripheral: CBPeripheral) {
+        connecting = false
+        connected = true
+        report("已连接 \(peripheral.name ?? "BSD 雷达")，订阅预警…")
+        peripheral.discoverServices([UUIDs.service])
+    }
+
+    func centralManager(_ central: CBCentralManager, didFailToConnect peripheral: CBPeripheral, error: Error?) {
+        connecting = false
+        report("BSD 雷达连接失败，稍后重试")
+        self.peripheral = nil
+        scheduleRescan()
+    }
+
+    func centralManager(_ central: CBCentralManager, didDisconnectPeripheral peripheral: CBPeripheral, error: Error?) {
+        connected = false
+        connecting = false
+        statusCharacteristic = nil
+        tracksCharacteristic = nil
+        pendingTracks = nil
+        report("BSD 雷达已断开，自动重连中…")
+        self.peripheral = nil
+        scheduleRescan()
+    }
+
+    private func scheduleRescan() {
+        guard started else { return }
+        queue.asyncAfter(deadline: .now() + 2) { [weak self] in self?.beginScan() }
+    }
+
+    // MARK: - 服务与特征
+
+    func peripheral(_ peripheral: CBPeripheral, didDiscoverServices error: Error?) {
+        guard error == nil, let service = peripheral.services?.first(where: { $0.uuid == UUIDs.service }) else {
+            report("未找到 BSD 盲区雷达服务")
+            return
+        }
+        peripheral.discoverCharacteristics([UUIDs.status, UUIDs.tracks], for: service)
+    }
+
+    func peripheral(_ peripheral: CBPeripheral, didDiscoverCharacteristicsFor service: CBService, error: Error?) {
+        guard error == nil else { report("读取 BSD 雷达特征失败"); return }
+        guard let status = service.characteristics?.first(where: { $0.uuid == UUIDs.status }),
+              let tracks = service.characteristics?.first(where: { $0.uuid == UUIDs.tracks }) else {
+            report("BSD 雷达特征不完整，请确认固件为 1.6.0")
+            return
+        }
+        statusCharacteristic = status
+        tracksCharacteristic = tracks
+        peripheral.setNotifyValue(true, for: status)
+        peripheral.setNotifyValue(true, for: tracks)
+        report("已订阅 BSD 雷达预警（状态 + 轨迹）")
+    }
+
+    func peripheral(_ peripheral: CBPeripheral, didUpdateNotificationStateFor characteristic: CBCharacteristic, error: Error?) {
+        if let error {
+            report("订阅 BSD 雷达通知失败：\(error.localizedDescription)")
+        }
+    }
+
+    // MARK: - 数据解析
+
+    func peripheral(_ peripheral: CBPeripheral, didUpdateValueFor characteristic: CBCharacteristic, error: Error?) {
+        guard error == nil, let data = characteristic.value else { return }
+        if characteristic.uuid == UUIDs.status {
+            parseStatus(data)
+        } else if characteristic.uuid == UUIDs.tracks {
+            parseTracks(data)
+        }
+    }
+
+    private func parseStatus(_ data: Data) {
+        guard data.count >= 6 else { return }
+        let flags = data[data.startIndex + 1]
+        var warning = lastWarning
+        warning.radarOnline = flags & 0x01 != 0
+        warning.left = flags & 0x02 != 0
+        warning.tail = flags & 0x04 != 0
+        warning.right = flags & 0x08 != 0
+        lastWarning = warning
+        deliver(warning)
+    }
+
+    private func parseTracks(_ data: Data) {
+        guard data.count >= 5 else { return }
+        let bytes = [UInt8](data)
+        guard bytes[0] == 2 else { return }   // BLE 协议版本
+        let sequence = bytes[1]
+        let part = bytes[2]
+        let totalParts = bytes[3]
+        let count = bytes[4]
+
+        var payload = Data(data.dropFirst(5))
+        if totalParts > 1 {
+            // 多分包：按 (sequence, part) 重组。最后一包到达后合并。
+            if pendingTracks?.sequence != sequence || pendingTracks == nil {
+                pendingTracks = (sequence, [:])
+            }
+            pendingTracks?.parts[part] = payload
+            guard let pending = pendingTracks, pending.parts.count == Int(totalParts) else { return }
+            pendingTracks = nil
+            payload = Data()
+            for index in 0..<Int(totalParts) {
+                if let chunk = pending.parts[UInt8(index)] { payload.append(chunk) }
+            }
+        } else {
+            pendingTracks = nil
+        }
+
+        var tracks: [Track] = []
+        var cursor = payload.startIndex
+        for _ in 0..<count {
+            guard cursor + 8 <= payload.endIndex else { break }
+            let b = [UInt8](payload[cursor..<cursor + 8])
+            let zone = Int(b[1] & 0x03)
+            let level = Int((b[1] >> 2) & 0x03)
+            let distance = Int(b[2])
+            tracks.append(Track(zone: zone, level: level, distance: distance))
+            cursor += 8
+        }
+        apply(tracks: tracks)
+    }
+
+    private func apply(tracks: [Track]) {
+        var warning = lastWarning
+        warning.leftDistance = tracks.filter { $0.zone == 0 }.map(\.distance).min()
+        warning.rightDistance = tracks.filter { $0.zone == 2 }.map(\.distance).min()
+        warning.tailDistance = tracks.filter { $0.zone == 1 }.map(\.distance).min()
+        warning.level = tracks.map(\.level).max() ?? 0
+        lastWarning = warning
+        deliver(warning)
+    }
+
+    private func deliver(_ warning: Warning) {
+        let callback = onWarning
+        DispatchQueue.main.async { callback?(warning) }
+    }
+
+    private func report(_ message: String) {
+        let callback = onState
+        DispatchQueue.main.async { callback?(message) }
+    }
+}

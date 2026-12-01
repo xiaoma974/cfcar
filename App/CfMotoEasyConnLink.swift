@@ -62,6 +62,11 @@ final class CfMotoOutput {
         lock.withLock { source }.setTestPattern(on)
         log("测试图案 \(on ? "已开启" : "已关闭")")
     }
+    /// 设置 BSD 盲区雷达叠加图（透明底 CGImage，nil 清除）。应用到当前会话的画面源，
+    /// 下一帧 letterbox 时合成进 CarPlay 画面。
+    func setOverlay(_ image: CGImage?) {
+        lock.withLock { source }.setOverlay(image)
+    }
     /// Start the EasyConn link standalone to serve the test pattern, without a CarPlay session.
     /// Reuses the normal start, so the listeners, probe and handshake are exactly the same; the
     /// synthetic source fills in for CarPlay frames.
