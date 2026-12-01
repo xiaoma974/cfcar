@@ -2516,8 +2516,7 @@ extension ReceiverViewController {
     /// settings pages; the rest of this controller reads them directly.
     fileprivate func configureSettingsControls() {
         let brands: [(String, [HeadUnitOutput])] = [
-            // 春风 EasyConn 单独占一级（用户要求从「春风」分组里提出来）。
-            (CWL("春风 EasyConn"), [.cfmotoEasyConn]),
+            // 春风 EasyConn 不分组：和浏览器/CarLife/AirPlay 一样是顶层选项，点一次切换。
             (CWL("九号"), [.ninebot43, .ninebot, .ninebotSeven]),
             (CWL("台铃"), [.tailing]),
             (CWL("极核"), [.zeeho, .zeehoSEPlus, .zeehoAE2, .zeehoAE4i]),
