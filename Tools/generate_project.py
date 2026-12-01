@@ -90,7 +90,11 @@ for scope in ['project','target']:
         if scope=='target':
             for key, environment in [('PRODUCT_BUNDLE_IDENTIFIER', 'TDS_BUNDLE_IDENTIFIER'),
                                      ('DEVELOPMENT_TEAM', 'TDS_DEVELOPMENT_TEAM')]:
-                value = os.environ.get(environment, local_settings.get(name, {}).get(key, settings.get(key)))
+                if key == 'PRODUCT_BUNDLE_IDENTIFIER':
+                    # 包名不继承旧工程：fork 改名后要和原版共存，永远用环境变量或 common 默认值
+                    value = os.environ.get(environment, settings.get(key))
+                else:
+                    value = os.environ.get(environment, local_settings.get(name, {}).get(key, settings.get(key)))
                 if value is not None: settings[key] = value
         if scope=='target': settings.update({'SWIFT_OPTIMIZATION_LEVEL':'-O','DEBUG_INFORMATION_FORMAT':'dwarf','SWIFT_ACTIVE_COMPILATION_CONDITIONS':'DEBUG' if name=='Debug' else ''})
         configs.append(add(scope+name, 'isa = XCBuildConfiguration; name = '+name+'; buildSettings = {'+' '.join(f'{k} = {q(v)};' for k,v in settings.items())+'};'))
