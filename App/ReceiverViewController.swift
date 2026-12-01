@@ -24,6 +24,8 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
     private let antBMS = ANTBMSController()
     private let bsdRadar = BsdRadarBLE()
     private let bsdOverlay = BsdRadarOverlay()
+    private var latestBsdWarning = BsdRadarBLE.Warning()
+    private var latestBsdAttitude = BsdRadarBLE.Attitude()
     private let bluetooth = BLEBootstrap()
     private let sameDevice = SameDeviceProbe()
     private let transportProbe = DirectAccessoryTransport()
@@ -817,10 +819,16 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
             self?.receiver.setBMSOverlay(image, configuration: configuration)
         }
         antBMS.attach(to: videoSurface)
-        // BSD 盲区雷达：BLE 预警 → 渲染叠加图 → 春风 EasyConn 视频源（编码前合成）。
+        // BSD 盲区雷达：BLE 预警 + 姿态 → 渲染顶部叠加图 → 春风 EasyConn 视频源（编码前合成）。
         bsdRadar.onWarning = { [weak self] warning in
             guard let self else { return }
-            self.receiver.setBsdRadarOverlay(self.bsdOverlay.render(warning))
+            self.latestBsdWarning = warning
+            self.receiver.setBsdRadarOverlay(self.bsdOverlay.render(warning, self.latestBsdAttitude))
+        }
+        bsdRadar.onAttitude = { [weak self] attitude in
+            guard let self else { return }
+            self.latestBsdAttitude = attitude
+            self.receiver.setBsdRadarOverlay(self.bsdOverlay.render(self.latestBsdWarning, attitude))
         }
         bsdRadar.onState = { [weak self] state in self?.log("BSD雷达：" + state) }
         bsdRadar.start()

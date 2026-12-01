@@ -36,8 +36,22 @@ final class BsdRadarBLE: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
         var distance: Int      // 米
     }
 
+    /// 姿态 + 运动数据（attitude 特征，20Hz）。
+    struct Attitude: Equatable {
+        var rollDeg = 0.0        // 压弯角，左负右正
+        var pitchDeg = 0.0       // 俯仰角，上坡+下坡-
+        var axG = 0.0            // 前后加速度 g
+        var ayG = 0.0            // 左右加速度 g
+        var azG = 0.0            // 上下加速度 g
+        var gxDps = 0.0          // 角速度 °/s
+        var gyDps = 0.0
+        var gzDps = 0.0
+    }
+
     /// 每收到一次 Status 通知就回调一次（主线程）。
     var onWarning: ((Warning) -> Void)?
+    /// 每收到一次 attitude 通知就回调一次（主线程，20Hz）。
+    var onAttitude: ((Attitude) -> Void)?
     /// 连接/扫描状态文案（主线程）。
     var onState: ((String) -> Void)?
 
@@ -45,6 +59,7 @@ final class BsdRadarBLE: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
         static let service = CBUUID(string: "8E7A0000-5C2D-4B7A-9F31-7D1B5D300001")
         static let status = CBUUID(string: "8E7A0003-5C2D-4B7A-9F31-7D1B5D300001")
         static let tracks = CBUUID(string: "8E7A0004-5C2D-4B7A-9F31-7D1B5D300001")
+        static let attitude = CBUUID(string: "8E7A0008-5C2D-4B7A-9F31-7D1B5D300001")
     }
 
     private let queue = DispatchQueue(label: "CarWithin.bsd.ble")
@@ -52,6 +67,7 @@ final class BsdRadarBLE: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
     private var peripheral: CBPeripheral?
     private var statusCharacteristic: CBCharacteristic?
     private var tracksCharacteristic: CBCharacteristic?
+    private var attitudeCharacteristic: CBCharacteristic?
     private var started = false
     private var connecting = false
     private var connected = false
@@ -86,6 +102,7 @@ final class BsdRadarBLE: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
             peripheral = nil
             statusCharacteristic = nil
             tracksCharacteristic = nil
+            attitudeCharacteristic = nil
             pendingTracks = nil
             lastWarning = Warning()
         }
@@ -146,6 +163,7 @@ final class BsdRadarBLE: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
         connecting = false
         statusCharacteristic = nil
         tracksCharacteristic = nil
+        attitudeCharacteristic = nil
         pendingTracks = nil
         report("BSD 雷达已断开，自动重连中…")
         self.peripheral = nil
@@ -164,7 +182,7 @@ final class BsdRadarBLE: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
             report("未找到 BSD 盲区雷达服务")
             return
         }
-        peripheral.discoverCharacteristics([UUIDs.status, UUIDs.tracks], for: service)
+        peripheral.discoverCharacteristics([UUIDs.status, UUIDs.tracks, UUIDs.attitude], for: service)
     }
 
     func peripheral(_ peripheral: CBPeripheral, didDiscoverCharacteristicsFor service: CBService, error: Error?) {
@@ -178,7 +196,13 @@ final class BsdRadarBLE: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
         tracksCharacteristic = tracks
         peripheral.setNotifyValue(true, for: status)
         peripheral.setNotifyValue(true, for: tracks)
-        report("已订阅 BSD 雷达预警（状态 + 轨迹）")
+        if let attitude = service.characteristics?.first(where: { $0.uuid == UUIDs.attitude }) {
+            attitudeCharacteristic = attitude
+            peripheral.setNotifyValue(true, for: attitude)
+            report("已订阅 BSD 雷达预警（状态 + 轨迹 + 姿态）")
+        } else {
+            report("已订阅 BSD 雷达预警（状态 + 轨迹）；固件无姿态特征")
+        }
     }
 
     func peripheral(_ peripheral: CBPeripheral, didUpdateNotificationStateFor characteristic: CBCharacteristic, error: Error?) {
@@ -195,6 +219,8 @@ final class BsdRadarBLE: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
             parseStatus(data)
         } else if characteristic.uuid == UUIDs.tracks {
             parseTracks(data)
+        } else if characteristic.uuid == UUIDs.attitude {
+            parseAttitude(data)
         }
     }
 
@@ -258,6 +284,31 @@ final class BsdRadarBLE: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
         warning.level = tracks.map(\.level).max() ?? 0
         lastWarning = warning
         deliver(warning)
+    }
+
+    private func parseAttitude(_ data: Data) {
+        guard data.count >= 17 else { return }
+        let b = [UInt8](data)
+        guard b[0] == 2 else { return }   // BLE 协议版本
+        func i16(_ index: Int) -> Double {
+            let raw = Int16(bitPattern: UInt16(b[index]) | (UInt16(b[index + 1]) << 8))
+            return Double(raw)
+        }
+        var attitude = Attitude()
+        attitude.rollDeg = i16(1) / 100.0
+        attitude.pitchDeg = i16(3) / 100.0
+        attitude.axG = i16(5) / 1000.0
+        attitude.ayG = i16(7) / 1000.0
+        attitude.azG = i16(9) / 1000.0
+        attitude.gxDps = i16(11) / 100.0
+        attitude.gyDps = i16(13) / 100.0
+        attitude.gzDps = i16(15) / 100.0
+        deliverAttitude(attitude)
+    }
+
+    private func deliverAttitude(_ attitude: Attitude) {
+        let callback = onAttitude
+        DispatchQueue.main.async { callback?(attitude) }
     }
 
     private func deliver(_ warning: Warning) {

@@ -1195,15 +1195,15 @@ final class CfMotoVideoSource: VideoFrameSource, @unchecked Sendable {
         return buffer
     }
 
-    /// 把 BSD 盲区条放到画布底部居中（CIImage 左下原点，y 小 = 画面底部）。
+    /// 把 BSD 姿态 + 盲区条放到画布顶部（CIImage 左下原点，y 大 = 画面顶部），铺满宽留边距。
     private static func composite(_ overlay: CIImage, over canvas: CIImage, in bounds: CGRect) -> CIImage {
         let margin = max(6, bounds.width * 0.01)
-        let overlayWidth = bounds.width * 0.72
+        let overlayWidth = bounds.width - margin * 2
         let scale = overlayWidth / max(1, overlay.extent.width)
         let scaled = overlay.transformed(by: CGAffineTransform(scaleX: scale, y: scale))
         let positioned = scaled.transformed(by: CGAffineTransform(
             translationX: (bounds.midX - scaled.extent.width / 2) - scaled.extent.minX,
-            y: margin - scaled.extent.minY))
+            y: (bounds.height - margin - scaled.extent.height) - scaled.extent.minY))
         return positioned.composited(over: canvas).cropped(to: bounds)
     }
 }
