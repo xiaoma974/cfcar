@@ -49,10 +49,18 @@ public final class ControlChannelHandler: @unchecked Sendable {
     private let lock = NSLock()
     private var selectedChannels: Set<String> = []
     private var _channel: PxcChannel?
+    private var heartbeatCount = 0
 
     public init(context: LinkSessionContext, tag: String = ":10922") {
         self.context = context
         self.tag = tag
+    }
+
+    /// 心跳帧内容固定，节流打印：前 3 次 + 每 15 次一条。
+    private func nextHeartbeatLogCount() -> Int {
+        lock.lock(); defer { lock.unlock() }
+        heartbeatCount += 1
+        return heartbeatCount
     }
 
     /// CLIENT_INFO / CHECK_SN payloads larger than this are not parsed (real ones are < 1 KiB; frames
@@ -86,8 +94,16 @@ public final class ControlChannelHandler: @unchecked Sendable {
         case PxcCmd.checkSn:
             return onCheckSn(frame)
         case PxcCmd.heartbeat:
+            let n = nextHeartbeatLogCount()
+            if n <= 3 || n % 15 == 0 { Log.i("LINK", "[\(tag)] 车机心跳 0x70000000 → 回复 0x70000001（#\(n)，固定内容）") }
             return ControlChannelResponse(replies: [PxcFrame(cmd: PxcCmd.heartbeatAck)])
         case PxcCmd.heartbeatAck, PxcCmd.checkSnResultAck:
+            if frame.cmd == PxcCmd.heartbeatAck {
+                let n = nextHeartbeatLogCount()
+                if n <= 3 || n % 15 == 0 { Log.i("LINK", "[\(tag)] 车机心跳 ack（#\(n)，固定内容）") }
+            } else {
+                Log.i("LINK", "[\(tag)] 车机 CHECK_SN_RESULT ack（\(frame.cmdHex)）")
+            }
             return ControlChannelResponse() // acks from the bike — nothing to do
         case PxcCmd.huTimeSync:
             return onTimeSync(frame)

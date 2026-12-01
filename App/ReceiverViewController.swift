@@ -2855,10 +2855,10 @@ extension ReceiverViewController {
         }, for: .valueChanged)
 
         let slider = handlebarTargetVolumeSlider
-        slider.minimumValue = 10
+        slider.minimumValue = 0
         slider.maximumValue = 100
-        let stepped = Int((Float(HandlebarProbe.targetVolumePercent) / 10).rounded()) * 10
-        slider.value = Float(max(10, stepped))
+        let stepped = Int((Float(HandlebarProbe.targetVolumePercent) / 5).rounded()) * 5
+        slider.value = Float(max(0, stepped))
         handlebarTargetVolumeLabel.text = CWL("目标音量：") + "\(Int(slider.value))%"
         handlebarTargetVolumeLabel.font = .preferredFont(forTextStyle: .footnote)
         handlebarTargetVolumeLabel.textColor = .secondaryLabel
@@ -2935,12 +2935,12 @@ extension ReceiverViewController {
     }
 
     @objc private func handlebarTargetVolumeChanged() {
-        let stepped = Int((handlebarTargetVolumeSlider.value / 10).rounded()) * 10
+        let stepped = Int((handlebarTargetVolumeSlider.value / 5).rounded()) * 5
         handlebarTargetVolumeLabel.text = CWL("目标音量：") + "\(stepped)%"
     }
 
     @objc private func handlebarTargetVolumeSaved() {
-        let stepped = max(10, Int((handlebarTargetVolumeSlider.value / 10).rounded()) * 10)
+        let stepped = max(0, Int((handlebarTargetVolumeSlider.value / 5).rounded()) * 5)
         handlebarTargetVolumeSlider.value = Float(stepped)
         HandlebarProbe.targetVolumePercent = stepped
         handlebarTargetVolumeLabel.text = CWL("目标音量：") + "\(stepped)%（已保存）"

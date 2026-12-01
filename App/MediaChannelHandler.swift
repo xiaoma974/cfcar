@@ -38,6 +38,7 @@ public final class MediaChannelHandler: @unchecked Sendable {
     private let encoderParameters: @Sendable (BikeProfile, VideoCanvas) -> EncoderParameters
     private let mayServeFrames: @Sendable () -> Bool
     private let touchSink: @Sendable (PxcTouchFrame) -> Void
+    private var heartbeatLogCount = 0
 
     /// - Parameters:
     ///   - framePullTimeout: how long a 114 may wait in `VideoFrameSource.nextFrame`.
@@ -72,6 +73,10 @@ public final class MediaChannelHandler: @unchecked Sendable {
             try await write(MediaReplies.getVersion.encoded())
             return []
         case MediaCmd.reqHeartbeat:
+            heartbeatLogCount += 1
+            if heartbeatLogCount <= 3 || heartbeatLogCount % 15 == 0 {
+                Log.i("LINK", "[\(tag)] REQ_HEARTBEAT(64) → 回复 65（#\(heartbeatLogCount)，固定内容）")
+            }
             try await write(MediaReplies.heartbeat.encoded())
             return []
         case MediaCmd.reqConfigCaptureExtend:
@@ -93,9 +98,10 @@ public final class MediaChannelHandler: @unchecked Sendable {
             return try await onDataNext(write: write)
         case MediaCmd.touch:
             guard let touch = PxcTouchFrame.decode(message.body) else {
-                Log.w("LINK", "[\(tag)] 触控帧太短（\(message.body.count) 字节）")
+                Log.w("LINK", "[\(tag)] 触控帧太短（\(message.body.count) 字节）\(message.body.hexDump(limit: 32))")
                 return [.touchTooShort(message.body.count)]
             }
+            Log.i("LINK", "[\(tag)] 触控 \(touch) 长度=\(message.body.count)")
             touchSink(touch)
             return [.touch(touch)]
         default:

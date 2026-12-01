@@ -70,13 +70,13 @@ final class HandlebarProbe: @unchecked Sendable {
         set { UserDefaults.standard.set(newValue, forKey: "easyConnHandlebarEnabled") }
     }
 
-    /// 目标音量（0–100）。每次按键后把系统音量拨回这个值。
+    /// 目标音量（0–100）。每次按键后把系统音量拨回这个值；0 表示静音。
     static var targetVolumePercent: Int {
         get {
             let v = UserDefaults.standard.integer(forKey: "easyConnHandlebarTargetVolume")
-            return (1 ... 100).contains(v) ? v : 50
+            return (0 ... 100).contains(v) ? v : 50
         }
-        set { UserDefaults.standard.set(min(100, max(1, newValue)), forKey: "easyConnHandlebarTargetVolume") }
+        set { UserDefaults.standard.set(min(100, max(0, newValue)), forKey: "easyConnHandlebarTargetVolume") }
     }
 
     /// 目标音量换算成 0…1。
