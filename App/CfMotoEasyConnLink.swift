@@ -273,14 +273,8 @@ final class CfMotoOutput {
             logSubscription = Log.shared.subscribe { [weak self] line in
                 guard let self, self.lock.withLock({ self.link != nil }) else { return }
                 guard line.tag == "LINK" || line.tag == "NET" else { return }
-                let interesting = line.level >= .warn
-                    || line.message.contains("watchdog")
-                    || line.message.contains("closed")
-                    || line.message.contains("stall")
-                    || line.message.contains("reconnect")
-                    || line.message.contains("fail")
-                guard interesting else { return }
-                self.store.append("[核心:\(line.tag)] \(line.message)")
+                // 全量镜像手机↔车机的每一条收发（心跳/拉帧已在各自 handler 里节流）。
+                self.store.append("[\(line.tag)] \(line.message)")
             }
         }
 

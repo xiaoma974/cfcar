@@ -39,6 +39,7 @@ public final class MediaChannelHandler: @unchecked Sendable {
     private let mayServeFrames: @Sendable () -> Bool
     private let touchSink: @Sendable (PxcTouchFrame) -> Void
     private var heartbeatLogCount = 0
+    private var pullLogCount = 0
 
     /// - Parameters:
     ///   - framePullTimeout: how long a 114 may wait in `VideoFrameSource.nextFrame`.
@@ -162,6 +163,10 @@ public final class MediaChannelHandler: @unchecked Sendable {
             Log.shared.throttled("refused-\(tag)", interval: 5, .warn, "LINK",
                                  "[\(tag)] !! 一个没做过控制握手的对端发来 REQ_RV_DATA_NEXT(114)——不给画面")
             return [.pullRefused]
+        }
+        pullLogCount += 1
+        if pullLogCount <= 5 || pullLogCount % 60 == 0 {
+            Log.i("LINK", "[\(tag)] 车机拉帧 REQ_RV_DATA_NEXT(114) #\(pullLogCount)")
         }
         stats.recordPull()
         guard let frame = await frameSource.nextFrame(timeout: framePullTimeout) else {
