@@ -138,8 +138,6 @@ public final class ControlChannelHandler: @unchecked Sendable {
             Log.e("LINK", "[\(tag)] !! CLIENT_INFO 解析失败——不回复（与 Android 一致）；车机可能会卡住。长度=\(frame.payload.count) hex=\(frame.payload.prefix(48).hexString)")
             return ControlChannelResponse(events: [.clientInfoUnparsable(text)])
         }
-        // Masked here: the bare-serial redaction rule only matches alphanumeric HUIDs (review SEC-5).
-        Log.i("LINK", "[\(tag)] carHuid=\(info.huid.map(LogRedactor.maskTail) ?? "null") 车机名=\(info.huName) 通道=\(info.channel)")
         Log.i("LINK", "[\(tag)] 车机触控=\(info.supportsScreenTouch) 支持HID=\(info.optBoolean("supportHID")) 支持镜像覆盖触控=\(info.optBoolean("supportMirrorOverlayTouch")) Wi-Fi套接字超时=\(info.socketTimeoutSeconds.map(String.init) ?? "-")")
         let (profile, reply, dash) = context.applyClientInfo(info, tag: tag)
         let replyFrame = PhoneClientInfoReply.frame(reply)
@@ -152,9 +150,7 @@ public final class ControlChannelHandler: @unchecked Sendable {
         // An oversized payload is answered like an unparsable one (empty id), without parsing it.
         let serial = frame.payload.count <= Self.maxJSONPayloadBytes ? CheckSn.serial(from: frame.payload) : ""
         let result = CheckSn.result(serial: serial)
-        // The reply echoes the serial under "id", which no redaction rule covers: log it masked (the
-        // wire payload is unchanged; the request line above is masked by the "sn" rule) — review SEC-5.
-        Log.i("LINK", "[\(tag)] → CHECK_SN_RESULT \(CheckSn.result(serial: LogRedactor.maskTail(serial)).jsonString)")
+        Log.i("LINK", "[\(tag)] → CHECK_SN_RESULT \(CheckSn.result(serial: serial).jsonString)")
         return ControlChannelResponse(
             replies: [PxcFrame(cmd: PxcCmd.checkSnAck), PxcFrame(cmd: PxcCmd.checkSnResult, payload: result.jsonData)],
             events: [.checkSnCompleted(serial: serial)])
