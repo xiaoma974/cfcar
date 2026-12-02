@@ -1,0 +1,184 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Ported from OpenCfMoto (Android) PxcHandshake.kt (handle) and BikeProfile.kt
+// (Cfdl26PortraitProfile.handleUnknownControl — the universal cmd + 1 policy)
+//
+// One handler per :10922 connection. Deterministic: frame in → reply frames out (written in
+// order on the SAME connection) + events for the engine. Shared session state (profile, HUID,
+// identity, signer, canvas) lives in `LinkSessionContext` (docs/spec/control-plane.md §3, §5, §11).
+
+import Foundation
+
+/// The PXC channel a :10922 connection selected with its first frame.
+public enum PxcChannel: String, Sendable, Equatable {
+    case carCtrl = "CAR_CTRL"
+    case carData = "CAR_DATA"
+}
+
+/// What the engine must know about a handled control frame.
+public enum ControlChannelEvent: Sendable, Equatable {
+    /// 0x10000 / 0x20000 (acked). `startHeartbeat` is true only for the first select on this
+    /// connection (Android starts a second heartbeat thread on a duplicated select; iOS dedupes).
+    case channelSelected(PxcChannel, startHeartbeat: Bool)
+    /// CLIENT_INFO parsed, profile selected, 0x10011 reply built.
+    case dashIdentified(DashInfo, BikeProfile)
+    /// CLIENT_INFO did not parse: logged loudly, NO reply (Android parity).
+    case clientInfoUnparsable(String)
+    /// CHECK_SN answered (0x103e1 + 0x201c0).
+    case checkSnCompleted(serial: String)
+    /// 0x10600 answered.
+    case timeSync(HuTimeSync.Mode)
+    /// Any other frame acked cmd + 1 (empty).
+    case acked(request: UInt32)
+}
+
+/// Replies (in order) and events for one inbound frame.
+public struct ControlChannelResponse: Sendable, Equatable {
+    public var replies: [PxcFrame]
+    public var events: [ControlChannelEvent]
+
+    public init(replies: [PxcFrame] = [], events: [ControlChannelEvent] = []) {
+        self.replies = replies
+        self.events = events
+    }
+}
+
+public final class ControlChannelHandler: @unchecked Sendable {
+    public let context: LinkSessionContext
+    /// Log prefix (":10922").
+    public let tag: String
+    private let lock = NSLock()
+    private var selectedChannels: Set<String> = []
+    private var _channel: PxcChannel?
+    private var heartbeatCount = 0
+
+    public init(context: LinkSessionContext, tag: String = ":10922") {
+        self.context = context
+        self.tag = tag
+    }
+
+    /// 心跳帧内容固定，节流打印：前 3 次 + 每 15 次一条。
+    private func nextHeartbeatLogCount() -> Int {
+        lock.lock(); defer { lock.unlock() }
+        heartbeatCount += 1
+        return heartbeatCount
+    }
+
+    /// CLIENT_INFO / CHECK_SN payloads larger than this are not parsed (real ones are < 1 KiB; frames
+    /// may be up to 1 MiB): treated as unparsable (review SEC-4).
+    public static let maxJSONPayloadBytes = 64 * 1024
+    /// Payload text logged per frame (a peer could otherwise fill the log ring with 1 MiB lines).
+    static let maxLoggedPayloadChars = 2048
+
+    /// The payload text for a log line, cut to `maxLoggedPayloadChars`.
+    private static func loggable(_ frame: PxcFrame) -> String {
+        let text = frame.payloadText
+        guard text.count > maxLoggedPayloadChars else { return text }
+        return String(text.prefix(maxLoggedPayloadChars)) + "\u{2026}(\(frame.payload.count) bytes)"
+    }
+
+    /// The channel this connection selected (nil until 0x10000 / 0x20000).
+    public var channel: PxcChannel? { lock.lock(); defer { lock.unlock() }; return _channel }
+
+    /// Handles one inbound frame (Android `PxcHandshake.handle`).
+    public func handle(_ frame: PxcFrame) -> ControlChannelResponse {
+        switch frame.cmd {
+        case PxcCmd.channelCarCtrl:
+            return select(.carCtrl, ack: PxcCmd.channelCarCtrlAck)
+        case PxcCmd.channelCarData:
+            return select(.carData, ack: PxcCmd.channelCarDataAck)
+        case PxcCmd.clientInfo:
+            return onClientInfo(frame)
+        case PxcCmd.querySpeed:
+            Log.i("LINK", "[\(tag)] QUERY_SPEED \(Self.loggable(frame)) → 回复 0x10691")
+            return ControlChannelResponse(replies: [PxcFrame(cmd: PxcCmd.querySpeedReply)])
+        case PxcCmd.checkSn:
+            return onCheckSn(frame)
+        case PxcCmd.heartbeat:
+            let n = nextHeartbeatLogCount()
+            if n <= 3 || n % 15 == 0 { Log.i("LINK", "[\(tag)] 车机心跳 0x70000000 → 回复 0x70000001（#\(n)，固定内容）") }
+            return ControlChannelResponse(replies: [PxcFrame(cmd: PxcCmd.heartbeatAck)])
+        case PxcCmd.heartbeatAck, PxcCmd.checkSnResultAck:
+            if frame.cmd == PxcCmd.heartbeatAck {
+                let n = nextHeartbeatLogCount()
+                if n <= 3 || n % 15 == 0 { Log.i("LINK", "[\(tag)] 车机心跳 ack（#\(n)，固定内容）") }
+            } else {
+                Log.i("LINK", "[\(tag)] 车机 CHECK_SN_RESULT ack（\(frame.cmdHex)）")
+            }
+            return ControlChannelResponse() // acks from the bike — nothing to do
+        case PxcCmd.huTimeSync:
+            return onTimeSync(frame)
+        case PxcCmd.huQueryTime:
+            Log.i("LINK", "[CLOCK-LAB] HU_QUERY_TIME 长度=\(frame.payload.count) → 0x10451 空应答")
+            let channel = context.clientInfo?.channel.trimmingCharacters(in: .whitespaces) ?? ""
+            Log.i("LINK", "[\(tag)] HU_QUERY_TIME (0x10450) 长度=\(frame.payload.count) 通道=\(channel.isEmpty ? "-" : channel) → 0x10451 空应答")
+            return ControlChannelResponse(replies: [HuQueryTime.replyFrame()])
+        default:
+            return ackUnknown(frame)
+        }
+    }
+
+    private func select(_ ch: PxcChannel, ack: UInt32) -> ControlChannelResponse {
+        lock.lock()
+        let first = selectedChannels.insert(ch.rawValue).inserted && selectedChannels.count == 1
+        if _channel == nil { _channel = ch }
+        lock.unlock()
+        let hex = ch == .carCtrl ? "0x10000" : "0x20000"
+        Log.i("LINK", "[\(tag)] 车机选择 \(ch.rawValue)（\(hex)）→ 确认 \(PxcCmd.hex(ack))")
+        return ControlChannelResponse(replies: [PxcFrame(cmd: ack)], events: [.channelSelected(ch, startHeartbeat: first)])
+    }
+
+    private func onClientInfo(_ frame: PxcFrame) -> ControlChannelResponse {
+        guard frame.payload.count <= Self.maxJSONPayloadBytes else {
+            Log.e("LINK", "[\(tag)] !! CLIENT_INFO 有 \(frame.payload.count) 字节\u{2014}太大不像真的，不解析/不回复")
+            return ControlChannelResponse(events: [.clientInfoUnparsable(Self.loggable(frame))])
+        }
+        let text = frame.payloadText
+        Log.i("LINK", "[\(tag)] *** 收到车机 CLIENT_INFO *** \(text)")
+        guard let info = BikeClientInfo.parse(text) else {
+            Log.e("LINK", "[\(tag)] !! CLIENT_INFO 解析失败——不回复（与 Android 一致）；车机可能会卡住。长度=\(frame.payload.count) hex=\(frame.payload.prefix(48).hexString)")
+            return ControlChannelResponse(events: [.clientInfoUnparsable(text)])
+        }
+        // Masked here: the bare-serial redaction rule only matches alphanumeric HUIDs (review SEC-5).
+        Log.i("LINK", "[\(tag)] carHuid=\(info.huid.map(LogRedactor.maskTail) ?? "null") 车机名=\(info.huName) 通道=\(info.channel)")
+        Log.i("LINK", "[\(tag)] 车机触控=\(info.supportsScreenTouch) 支持HID=\(info.optBoolean("supportHID")) 支持镜像覆盖触控=\(info.optBoolean("supportMirrorOverlayTouch")) Wi-Fi套接字超时=\(info.socketTimeoutSeconds.map(String.init) ?? "-")")
+        let (profile, reply, dash) = context.applyClientInfo(info, tag: tag)
+        let replyFrame = PhoneClientInfoReply.frame(reply)
+        Log.i("LINK", "[\(tag)] → CLIENT_INFO 回复 \(String(reply.jsonString.prefix(180)))…")
+        return ControlChannelResponse(replies: [replyFrame], events: [.dashIdentified(dash, profile)])
+    }
+
+    private func onCheckSn(_ frame: PxcFrame) -> ControlChannelResponse {
+        Log.i("LINK", "[\(tag)] 车机发来 CHECK_SN：\(Self.loggable(frame))")
+        // An oversized payload is answered like an unparsable one (empty id), without parsing it.
+        let serial = frame.payload.count <= Self.maxJSONPayloadBytes ? CheckSn.serial(from: frame.payload) : ""
+        let result = CheckSn.result(serial: serial)
+        // The reply echoes the serial under "id", which no redaction rule covers: log it masked (the
+        // wire payload is unchanged; the request line above is masked by the "sn" rule) — review SEC-5.
+        Log.i("LINK", "[\(tag)] → CHECK_SN_RESULT \(CheckSn.result(serial: LogRedactor.maskTail(serial)).jsonString)")
+        return ControlChannelResponse(
+            replies: [PxcFrame(cmd: PxcCmd.checkSnAck), PxcFrame(cmd: PxcCmd.checkSnResult, payload: result.jsonData)],
+            events: [.checkSnCompleted(serial: serial)])
+    }
+
+    private func onTimeSync(_ frame: PxcFrame) -> ControlChannelResponse {
+        let ack = context.timeSyncAck(for: frame)
+        let note = context.noteTimeSync()
+        if note.log {
+            Log.i("LINK", "[CLOCK-LAB] HU_TIME_SYNC → \(context.timeSyncForcePhone ? "用手机时间" : "回显")")
+            Log.i("LINK", "[\(tag)] HU_TIME_SYNC #\(note.count) 长度=\(frame.payload.count) → 确认 0x10601 模式=\(ack.mode.rawValue) 时间=\(ack.stamp)")
+        }
+        return ControlChannelResponse(replies: [PxcFrame(cmd: PxcCmd.huTimeSyncAck, payload: ack.payload)],
+                                      events: [.timeSync(ack.mode)])
+    }
+
+    /// The universal policy: ack EVERY other frame with cmd + 1 and an empty payload (the CFDL26
+    /// burst and newer CFDL16 units gate the media ports on these acks).
+    private func ackUnknown(_ frame: PxcFrame) -> ControlChannelResponse {
+        let ack = PxcCmd.reply(to: frame.cmd)
+        let body = frame.payload.isEmpty ? "" : Self.loggable(frame)
+        let hex = frame.payload.isEmpty ? "" : " hex=" + frame.payload.prefix(48).hexString
+        let marker = frame.cmd == PxcCmd.screenTouch ? " *** SCREEN_TOUCH ***" : ""
+        Log.i("LINK", "[\(tag)] CFDL26 控制 \(frame.cmdHex)（\(PxcCmd.name(of: frame.cmd))）\(marker) 长度=\(frame.payload.count) \(body)\(hex) → 确认 \(PxcCmd.hex(ack))（空）")
+        return ControlChannelResponse(replies: [PxcFrame(cmd: ack)], events: [.acked(request: frame.cmd)])
+    }
+}
