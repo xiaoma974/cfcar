@@ -51,6 +51,11 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
     private let handlebarDoubleWindowField = UITextField()
     private let handlebarTargetVolumeSlider = UISlider()
     private let handlebarTargetVolumeLabel = UILabel()
+    private let remoteKeypad = RemoteKeypadBLE()
+    private let remoteKeypadLogView = UITextView()
+    private var remoteKeypadLogLines: [String] = []
+    private var remoteKeypadDevices: [RemoteKeypadBLE.Device] = []
+    private var remoteKeypadState: RemoteKeypadBLE.ConnectionState = .idle
     private let nameField = UITextField()
     private let ipField = UITextField()
     private let ssidField = UITextField()
@@ -979,6 +984,41 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
         handlebarLogView.layer.cornerRadius = 8
         handlebarLogView.textContainerInset = UIEdgeInsets(top: 8, left: 6, bottom: 8, right: 6)
         handlebarLogView.heightAnchor.constraint(equalToConstant: 220).isActive = true
+        // 蓝牙遥控日志视图（只读，可复制）。
+        remoteKeypadLogView.isEditable = false
+        remoteKeypadLogView.isSelectable = true
+        remoteKeypadLogView.font = .monospacedSystemFont(ofSize: 11, weight: .regular)
+        remoteKeypadLogView.backgroundColor = .secondarySystemBackground
+        remoteKeypadLogView.layer.cornerRadius = 8
+        remoteKeypadLogView.textContainerInset = UIEdgeInsets(top: 8, left: 6, bottom: 8, right: 6)
+        remoteKeypadLogView.heightAnchor.constraint(equalToConstant: 220).isActive = true
+        // 蓝牙遥控：收到键码 → 记日志 → 按映射发给 receiver；连接状态/设备列表刷新设置页。
+        remoteKeypad.onKey = { [weak self] code in
+            guard let self else { return }
+            if let key = RemoteKey(rawValue: Int(code)) {
+                let control = RemoteKeyMapping.control(for: key)
+                let name = control?.title ?? CWL("不执行")
+                self.appendRemoteKeypadLine(String(format: "键码 0x%02X → %@", Int(code), name))
+                if let control { self.receiver.press(control) }
+            } else {
+                self.appendRemoteKeypadLine(String(format: "键码 0x%02X ← 未知", Int(code)))
+            }
+        }
+        remoteKeypad.onState = { [weak self] line in
+            self?.appendRemoteKeypadLine("遥控：" + line)
+        }
+        remoteKeypad.onConnection = { [weak self] state in
+            guard let self else { return }
+            self.remoteKeypadState = state
+            self.reloadVisibleSettings()
+        }
+        remoteKeypad.onDevicesChanged = { [weak self] devices in
+            guard let self else { return }
+            self.remoteKeypadDevices = devices
+            self.reloadVisibleSettings()
+        }
+        // 总开关持久化：上次开启过，这次启动就自动连接。
+        if RemoteKeypadBLE.isEnabled { remoteKeypad.start() }
         // 车把按键：日志先回主线程（音量 KVO 可能在非主线程触发），再把识别出的控制交给 receiver。
         handlebarProbe.onLog = { [weak self] line in
             guard let self else { return }
@@ -2739,6 +2779,143 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
             ])
     }
 
+    // MARK: - 蓝牙遥控
+
+    private func remoteKeypadStatusDetail() -> String {
+        guard RemoteKeypadBLE.isEnabled else { return CWL("已关闭") }
+        switch remoteKeypadState {
+        case .idle: return CWL("已开启 · 未连接")
+        case .scanning: return CWL("扫描中…")
+        case .connecting: return CWL("连接中…")
+        case .connected: return CWL("已连接")
+        case .failed: return CWL("连接失败 · 重试中")
+        }
+    }
+
+    private func remoteKeypadPage() -> SettingsPageController {
+        remoteKeypadLogView.text = remoteKeypadLogLines.joined(separator: "\n")
+        return page(CWL("蓝牙遥控")) { [unowned self] in
+            var sections: [SettingsSection] = [self.remoteKeypadToggleSection()]
+            if RemoteKeypadBLE.isEnabled {
+                sections.append(self.remoteKeypadScanSection())
+                if self.remoteKeypadState == .connected {
+                    sections.append(self.remoteKeypadMappingSection())
+                }
+            }
+            sections.append(self.remoteKeypadLogSection())
+            return sections
+        }
+    }
+
+    private func remoteKeypadToggleSection() -> SettingsSection {
+        let toggle = UISwitch()
+        toggle.isOn = RemoteKeypadBLE.isEnabled
+        toggle.addAction(UIAction { [weak self] _ in
+            guard let self else { return }
+            if toggle.isOn { self.remoteKeypad.start() } else { self.remoteKeypad.stop() }
+            self.reloadVisibleSettings()
+        }, for: .valueChanged)
+        return SettingsSection(CWL("开关"),
+            footer: CWL("开启后自动连接上次保存的遥控器；没连接过则需手动扫描。连接成功后，遥控器按键可映射到 CarPlay 操作。"), [
+                .control(CWL("启用蓝牙遥控"), icon: ("gamecontroller.fill", .systemIndigo), toggle)
+            ])
+    }
+
+    private func remoteKeypadScanSection() -> SettingsSection {
+        let stateText: String
+        switch remoteKeypadState {
+        case .idle: stateText = CWL("未连接")
+        case .scanning: stateText = CWL("扫描中…")
+        case .connecting: stateText = CWL("连接中…")
+        case .connected: stateText = CWL("已连接")
+        case .failed: stateText = CWL("连接失败 · 自动重试中…")
+        }
+        var rows: [SettingsRow] = [
+            .action(CWL("扫描设备"), icon: ("magnifyingglass", .systemBlue),
+                    detail: { [weak self] in self?.remoteKeypadState == .scanning ? CWL("扫描中…") : CWL("手动扫描 CFMOTO-REMOTE") }) { [weak self] in
+                self?.remoteKeypad.scan()
+                self?.reloadVisibleSettings()
+            },
+            .info(CWL("连接状态"), stateText)
+        ]
+        for device in remoteKeypadDevices {
+            rows.append(.action(device.name, icon: ("antenna.radiowaves.left.and.right", .systemGreen),
+                                detail: { CWL("点击连接") }) { [weak self] in
+                self?.remoteKeypad.connect(device.peripheral)
+                self?.reloadVisibleSettings()
+            })
+        }
+        return SettingsSection(CWL("扫描与连接"),
+            footer: CWL("设备名以 CFMOTO-REMOTE 开头。连接成功后自动保存，下次开启自动连接；断开或失败每 2 秒自动重试。"), rows)
+    }
+
+    private func remoteKeypadMappingSection() -> SettingsSection {
+        let rows = RemoteKeyMapping.directions.map { dir -> SettingsRow in
+            let keys = RemoteKey.group(dir)
+            let detail = keys.map { "\($0.gesture)=\(self.remoteKeyTitle($0))" }.joined(separator: " · ")
+            return .page(dir + CWL("方向"), icon: ("command", .systemIndigo), detail: { detail }) { [unowned self] in
+                self.remoteKeypadDirectionPage(dir)
+            }
+        }
+        return SettingsSection(CWL("按键映射"),
+            footer: CWL("点进每个方向，为单击/双击/长按分别选择要发给 CarPlay 的操作。改动立即生效。"), rows)
+    }
+
+    private func remoteKeypadDirectionPage(_ direction: String) -> SettingsPageController {
+        let keys = RemoteKey.group(direction)
+        return page(direction + CWL("方向映射")) { [unowned self] in
+            let rows = keys.map { key in
+                SettingsRow.control(key.title, icon: ("command", .systemIndigo), self.remoteKeyMenu(for: key))
+            }
+            return [SettingsSection(direction + CWL("方向"), rows)]
+        }
+    }
+
+    private func remoteKeyMenu(for key: RemoteKey) -> ChoiceMenu {
+        let titles = [CWL("不执行")] + CarPlayControl.allCases.map(\.title)
+        let menu = ChoiceMenu(items: titles)
+        let current = RemoteKeyMapping.control(for: key)
+        menu.selectedSegmentIndex = current.flatMap { CarPlayControl.allCases.firstIndex(of: $0) }.map { $0 + 1 } ?? 0
+        menu.addAction(UIAction { [weak self] _ in
+            let index = menu.selectedSegmentIndex
+            let control = index == 0 ? nil : CarPlayControl.allCases[index - 1]
+            RemoteKeyMapping.set(control, for: key)
+            self?.reloadVisibleSettings()
+        }, for: .valueChanged)
+        return menu
+    }
+
+    private func remoteKeyTitle(_ key: RemoteKey) -> String {
+        RemoteKeyMapping.control(for: key)?.title ?? CWL("不执行")
+    }
+
+    private func remoteKeypadLogSection() -> SettingsSection {
+        SettingsSection(footer: CWL("收到按键与连接过程的记录，排查用。"), [
+            .view(remoteKeypadLogView),
+            .action(CWL("复制记录"), icon: ("doc.on.doc", .systemBlue)) { [weak self] in
+                UIPasteboard.general.string = self?.remoteKeypadLogView.text
+            },
+            .action(CWL("清空"), icon: ("trash", .systemGray), destructive: true) { [weak self] in
+                self?.remoteKeypadLogLines.removeAll()
+                self?.remoteKeypadLogView.text = ""
+            }
+        ])
+    }
+
+    private func appendRemoteKeypadLine(_ line: String) {
+        let formatter = DateFormatter()
+        formatter.dateFormat = "HH:mm:ss.SSS"
+        let stamp = formatter.string(from: Date())
+        remoteKeypadLogLines.append("\(stamp)  \(line)")
+        if remoteKeypadLogLines.count > 200 { remoteKeypadLogLines.removeFirst(remoteKeypadLogLines.count - 200) }
+        if remoteKeypadLogView.window != nil {
+            remoteKeypadLogView.text = remoteKeypadLogLines.joined(separator: "\n")
+            if !remoteKeypadLogView.text.isEmpty {
+                remoteKeypadLogView.scrollRangeToVisible(NSRange(location: remoteKeypadLogView.text.utf16.count - 1, length: 1))
+            }
+        }
+    }
+
     private func appendHandlebarLine(_ line: String) {
         let formatter = DateFormatter()
         formatter.dateFormat = "HH:mm:ss.SSS"
@@ -4001,6 +4178,10 @@ extension ReceiverViewController {
                 easyConnPanel.handlebarRow = .page(CWL("车把按键"), icon: ("dot.radiowaves.left.and.right", .systemIndigo),
                       detail: { [weak self] in self?.handlebarProbe.isRunning == true ? CWL("已开启") : CWL("已关闭") }) { [weak self] in
                     self?.handlebarPage() ?? UIViewController()
+                }
+                easyConnPanel.remoteKeypadRow = .page(CWL("蓝牙遥控"), icon: ("gamecontroller", .systemIndigo),
+                      detail: { [weak self] in self?.remoteKeypadStatusDetail() }) { [weak self] in
+                    self?.remoteKeypadPage() ?? UIViewController()
                 }
                 return easyConnPanel.sections()
             case .ninebot, .ninebotSeven, .ninebot43:

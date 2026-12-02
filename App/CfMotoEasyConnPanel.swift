@@ -31,6 +31,8 @@ final class CfMotoEasyConnPanel {
     var presenter: () -> UIViewController? = { nil }
     /// 车把按键入口行，由宿主（ReceiverViewController）注入，插在「测试图案」下方。
     var handlebarRow: SettingsRow?
+    /// 蓝牙遥控入口行，由宿主（ReceiverViewController）注入，插在「车把按键」下方。
+    var remoteKeypadRow: SettingsRow?
 
     private let portField: UITextField = {
         let field = UITextField()
@@ -156,7 +158,7 @@ final class CfMotoEasyConnPanel {
                     .action(testPatternTitle, icon: testPatternIcon, detail: { [weak self] in self?.testPatternDetail }) { [weak self] in
                         self?.toggleTestPattern()
                     },
-                ] + (handlebarRow.map { [$0] } ?? []) + [
+                ] + (handlebarRow.map { [$0] } ?? []) + (remoteKeypadRow.map { [$0] } ?? []) + [
                     .view(infoBox),
                     .view(logView),
                     .action(CWL("浏览器打开实时日志"), icon: ("safari", .systemBlue),
