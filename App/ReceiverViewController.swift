@@ -2795,7 +2795,10 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
     private func remoteKeypadPage() -> SettingsPageController {
         remoteKeypadLogView.text = remoteKeypadLogLines.joined(separator: "\n")
         return page(CWL("蓝牙遥控")) { [unowned self] in
-            var sections: [SettingsSection] = [self.remoteKeypadToggleSection()]
+            var sections: [SettingsSection] = [
+                self.remoteKeypadToggleSection(),
+                self.remoteKeypadMediaWakeSection()
+            ]
             if RemoteKeypadBLE.isEnabled {
                 sections.append(self.remoteKeypadScanSection())
                 if self.remoteKeypadState == .connected {
@@ -2818,6 +2821,18 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
         return SettingsSection(CWL("开关"),
             footer: CWL("开启后自动连接上次保存的遥控器；没连接过则需手动扫描。连接成功后，遥控器按键可映射到 CarPlay 操作。"), [
                 .control(CWL("启用蓝牙遥控"), icon: ("gamecontroller.fill", .systemIndigo), toggle)
+            ])
+    }
+
+    private func remoteKeypadMediaWakeSection() -> SettingsSection {
+        let toggle = UISwitch()
+        toggle.isOn = RemoteKeypadBLE.mediaWakeEnabled
+        toggle.addAction(UIAction { _ in
+            RemoteKeypadBLE.mediaWakeEnabled = toggle.isOn
+        }, for: .valueChanged)
+        return SettingsSection(CWL("媒体键唤醒"),
+            footer: CWL("CarPlay 重连后，多媒体键（播放/上一首/下一首）可能未激活。开启后每次连上自动发一次「播放」唤醒，代价是重连后会自动续播。"), [
+                .control(CWL("重连自动唤醒媒体键"), icon: ("play.fill", .systemGreen), toggle)
             ])
     }
 

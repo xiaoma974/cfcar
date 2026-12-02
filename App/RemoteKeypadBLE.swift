@@ -43,6 +43,12 @@ final class RemoteKeypadBLE: NSObject, CBCentralManagerDelegate, CBPeripheralDel
             else { UserDefaults.standard.removeObject(forKey: "remoteKeypadDeviceUUID") }
         }
     }
+    /// CarPlay 重连后多媒体键（播放/上一首/下一首）可能未激活；开启后每次连上自动发一次
+    /// 「播放」唤醒媒体通道。默认开。
+    static var mediaWakeEnabled: Bool {
+        get { UserDefaults.standard.object(forKey: "remoteKeypadMediaWake") as? Bool ?? true }
+        set { UserDefaults.standard.set(newValue, forKey: "remoteKeypadMediaWake") }
+    }
 
     private enum UUIDs {
         static let service = CBUUID(string: "8E7B0000-5C2D-4B7A-9F31-7D1B5D300001")

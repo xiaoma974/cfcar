@@ -243,6 +243,12 @@ final class CarPlayMediaSession {
         }
         connection.start()
         flushNightMode()
+        // workaround: CarPlay 重连后，iOS 的「多媒体键」通道要等 now-playing 会话重建才激活，
+        // 旋钮/触摸不受影响，所以只有播放/上一首/下一首失效。这里主动发一次 play 唤醒它。
+        if audioEnabled && RemoteKeypadBLE.mediaWakeEnabled {
+            _ = sendHID(CarPlayInfo.HID.media, Data([CarPlayInfo.MediaKey.play.rawValue]), label: CWL("媒体通道唤醒"))
+            _ = sendHID(CarPlayInfo.HID.media, Data([0]), label: CWL("媒体通道唤醒"))
+        }
     }
     var hasEventChannel: Bool { event != nil && eventCipher != nil }
     /// Full multitouch state: every slot is reported each time; missing slots report up.
