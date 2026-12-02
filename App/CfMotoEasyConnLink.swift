@@ -293,7 +293,7 @@ final class CfMotoOutput {
             " · 本机IP \(localAddress.isEmpty ? "-" : localAddress)" +
             " · Wi-Fi \(wifiName)")
         log("画面参数：\(CfMotoTuning.fullSummary)")
-        onState?("正在连接春风车机…")
+        DispatchQueue.main.async { [weak self] in self?.onState?("正在连接春风车机…") }
         log("等待车机在 10930 响应探测…")
 
         pump = Task { [weak self] in

@@ -257,6 +257,12 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
         }
     }
     private func updateCfmotoStatus(_ message: String) {
+        // onCfmotoState 可能从 EasyConn 引擎的后台队列来；改 UILabel 前先回主线程，
+        // 否则报 "Modifications to the layout engine ... background thread" 崩溃。
+        guard Thread.isMainThread else {
+            DispatchQueue.main.async { [weak self] in self?.updateCfmotoStatus(message) }
+            return
+        }
         cfmotoStatus.text = message
         cfmotoCardStatus.text = message
     }
