@@ -31,6 +31,8 @@ final class RemoteKeypadBLE: NSObject, CBCentralManagerDelegate, CBPeripheralDel
     private var lastTarget: CBPeripheral?
     private var keyCharacteristic: CBCharacteristic?
     private var enabled = false
+    private var manualDisconnect = false
+    private var scanStopWork: DispatchWorkItem?
 
     static var isEnabled: Bool {
         get { UserDefaults.standard.bool(forKey: "remoteKeypadEnabled") }
@@ -44,9 +46,9 @@ final class RemoteKeypadBLE: NSObject, CBCentralManagerDelegate, CBPeripheralDel
         }
     }
     /// CarPlay 重连后多媒体键（播放/上一首/下一首）可能未激活；开启后每次连上自动发一次
-    /// 「播放」唤醒媒体通道。默认开。
+    /// 「播放」唤醒媒体通道。默认关。
     static var mediaWakeEnabled: Bool {
-        get { UserDefaults.standard.object(forKey: "remoteKeypadMediaWake") as? Bool ?? true }
+        get { UserDefaults.standard.object(forKey: "remoteKeypadMediaWake") as? Bool ?? false }
         set { UserDefaults.standard.set(newValue, forKey: "remoteKeypadMediaWake") }
     }
 
@@ -99,15 +101,62 @@ final class RemoteKeypadBLE: NSObject, CBCentralManagerDelegate, CBPeripheralDel
             discovered.removeAll()
             notifyDevices()
             deliverConnection(.scanning)
-            report("正在扫描蓝牙遥控…")
+            report("正在扫描蓝牙遥控…（10 秒自动停止）")
             central.scanForPeripherals(withServices: [UUIDs.service],
                                        options: [CBCentralManagerScanOptionAllowDuplicatesKey: false])
+            scanStopWork?.cancel()
+            let work = DispatchWorkItem { [weak self] in
+                guard let self else { return }
+                self.finishScan()
+            }
+            scanStopWork = work
+            queue.asyncAfter(deadline: .now() + 10, execute: work)
+        }
+    }
+
+    /// 提前结束扫描（扫描按钮在「扫描中」状态下切换为「停止扫描」）。
+    func stopScanning() {
+        queue.async { [self] in
+            finishScan()
+        }
+    }
+
+    /// 手动断开当前连接；不触发自动重连，停在「未连接」等用户重新操作。
+    func disconnect() {
+        queue.async { [self] in
+            manualDisconnect = true
+            scanStopWork?.cancel(); scanStopWork = nil
+            central?.stopScan()
+            discovered.removeAll()
+            notifyDevices()
+            if let peripheral {
+                peripheral.delegate = nil
+                central?.cancelPeripheralConnection(peripheral)
+            }
+            peripheral = nil
+            keyCharacteristic = nil
+            deliverConnection(.idle)
+            report("已断开遥控器")
+        }
+    }
+
+    private func finishScan() {
+        scanStopWork?.cancel(); scanStopWork = nil
+        central?.stopScan()
+        if peripheral?.state == .connected {
+            deliverConnection(.connected)
+            report("扫描结束，保持连接")
+        } else {
+            deliverConnection(.idle)
+            report("扫描结束")
         }
     }
 
     func connect(_ peripheral: CBPeripheral) {
         queue.async { [self] in
             guard enabled else { return }
+            manualDisconnect = false
+            scanStopWork?.cancel(); scanStopWork = nil
             central?.stopScan()
             lastTarget = peripheral
             self.peripheral = peripheral
@@ -188,7 +237,9 @@ final class RemoteKeypadBLE: NSObject, CBCentralManagerDelegate, CBPeripheralDel
 
     func centralManager(_ central: CBCentralManager, didDisconnectPeripheral peripheral: CBPeripheral, error: Error?) {
         cleanupPeripheral()
-        if enabled {
+        let wasManual = manualDisconnect
+        manualDisconnect = false
+        if enabled && !wasManual {
             report("已断开，2 秒后重连")
             deliverConnection(.failed)
             scheduleRetry()

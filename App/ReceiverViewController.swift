@@ -2845,14 +2845,27 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
         case .connected: stateText = CWL("已连接")
         case .failed: stateText = CWL("连接失败 · 自动重试中…")
         }
-        var rows: [SettingsRow] = [
-            .action(CWL("扫描设备"), icon: ("magnifyingglass", .systemBlue),
-                    detail: { [weak self] in self?.remoteKeypadState == .scanning ? CWL("扫描中…") : CWL("手动扫描 CFMOTO-REMOTE") }) { [weak self] in
+        var rows: [SettingsRow] = [.info(CWL("连接状态"), stateText)]
+        if remoteKeypadState == .scanning {
+            rows.append(.action(CWL("停止扫描"), icon: ("stop.circle", .systemRed),
+                                detail: { CWL("10 秒后自动停止") }) { [weak self] in
+                self?.remoteKeypad.stopScanning()
+                self?.reloadVisibleSettings()
+            })
+        } else {
+            rows.append(.action(CWL("扫描设备"), icon: ("magnifyingglass", .systemBlue),
+                                detail: { CWL("手动扫描 CFMOTO-REMOTE") }) { [weak self] in
                 self?.remoteKeypad.scan()
                 self?.reloadVisibleSettings()
-            },
-            .info(CWL("连接状态"), stateText)
-        ]
+            })
+        }
+        if remoteKeypadState == .connected {
+            rows.append(.action(CWL("断开"), icon: ("xmark.circle", .systemRed), destructive: true,
+                                detail: { CWL("断开后不自动重连") }) { [weak self] in
+                self?.remoteKeypad.disconnect()
+                self?.reloadVisibleSettings()
+            })
+        }
         for device in remoteKeypadDevices {
             rows.append(.action(device.name, icon: ("antenna.radiowaves.left.and.right", .systemGreen),
                                 detail: { CWL("点击连接") }) { [weak self] in
@@ -2861,7 +2874,7 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
             })
         }
         return SettingsSection(CWL("扫描与连接"),
-            footer: CWL("设备名以 CFMOTO-REMOTE 开头。连接成功后自动保存，下次开启自动连接；断开或失败每 2 秒自动重试。"), rows)
+            footer: CWL("设备名以 CFMOTO-REMOTE 开头。连接成功后自动保存，下次开启自动连接；意外断开每 2 秒自动重试，手动断开不重连。"), rows)
     }
 
     private func remoteKeypadMappingSection() -> SettingsSection {
