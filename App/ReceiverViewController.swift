@@ -2799,6 +2799,13 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
     }
 
     private func log(_ message: String) {
+        // EasyConn 引擎 / BSD 雷达 / 车把按键都会从各自的后台队列写日志，而这里要改 UIKit 的
+        // logView：后台线程先回主线程，否则报 "Modifications to the layout engine must not be
+        // performed from a background thread" 崩溃（对齐 easyconn-tuned 的主线程守门）。
+        guard Thread.isMainThread else {
+            DispatchQueue.main.async { [weak self] in self?.log(message) }
+            return
+        }
         let timestamp = DateFormatter.localizedString(from: Date(), dateStyle: .none, timeStyle: .medium)
         lines.append("\(timestamp)  \(message)"); if lines.count > 200 { lines.removeFirst(lines.count - 200) }
         if logView.window != nil {
