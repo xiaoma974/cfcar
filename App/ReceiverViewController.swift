@@ -741,7 +741,7 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
         motorcycleCard.addArrangedSubview(motorcycleSettings); stack.addArrangedSubview(motorcycleCard)
 
         ninebotCardInstructions = configureConnectionCard(ninebotCard, title: CWL("九号仪表连接"), symbol: "scooter", color: .systemBlue,
-            instructions: ninebotInstructions, status: ninebotCardStatus)
+            instructions: ninebotInstructions, status: ninebotCardStatus).help
         ninebotVehicleStatus.font = .preferredFont(forTextStyle: .footnote)
         ninebotVehicleStatus.adjustsFontForContentSizeCategory = true
         ninebotVehicleStatus.textColor = .secondaryLabel
