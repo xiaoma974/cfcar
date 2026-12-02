@@ -70,28 +70,28 @@ public final class MediaChannelHandler: @unchecked Sendable {
         case MediaCmd.reqConfigCapture:
             return try await onConfigCapture(message, write: write)
         case MediaCmd.reqGetVersion:
-            Log.i("LINK", "[\(tag)] REQ_GET_VERSION → 回复 49")
+            Log.i("LINK", "[\(tag)] [车机→手机] REQ_GET_VERSION → 回复 49")
             try await write(MediaReplies.getVersion.encoded())
             return []
         case MediaCmd.reqHeartbeat:
             heartbeatLogCount += 1
             if heartbeatLogCount <= 3 || heartbeatLogCount % 15 == 0 {
-                Log.i("LINK", "[\(tag)] REQ_HEARTBEAT(64) → 回复 65（#\(heartbeatLogCount)，固定内容）")
+                Log.i("LINK", "[\(tag)] [车机→手机] REQ_HEARTBEAT(64) → 回复 65（#\(heartbeatLogCount)，固定内容）")
             }
             try await write(MediaReplies.heartbeat.encoded())
             return []
         case MediaCmd.reqConfigCaptureExtend:
             let text = String(String(decoding: message.body, as: UTF8.self).prefix(120))
-            Log.i("LINK", "[\(tag)] REQ_CONFIGCAPTUREREXTEND 长度=\(message.body.count) \(text) → 回复 97")
+            Log.i("LINK", "[\(tag)] [车机→手机] REQ_CONFIGCAPTUREREXTEND 长度=\(message.body.count) \(text) → 回复 97")
             try await write(MediaReplies.configCaptureExtend.encoded())
             return []
         case MediaCmd.reqDataStart:
             startMedia(reason: "REQ_RV_DATA_START(112)")
-            Log.i("LINK", "[\(tag)] → 回复 113")
+            Log.i("LINK", "[\(tag)] [手机→车机] → 回复 113")
             try await write(MediaReplies.dataStart.encoded())
             return [.mediaStarted]
         case MediaCmd.reqStartH264:
-            Log.i("LINK", "[\(tag)] *** REQ_START_H264 *** 长度=\(message.body.count) → 回复 129")
+            Log.i("LINK", "[\(tag)] [车机→手机] *** REQ_START_H264 *** 长度=\(message.body.count) → 回复 129")
             if resynchronizeOnStartH264 { startMedia(reason: "REQ_START_H264(128)") }
             try await write(MediaReplies.startH264.encoded())
             return resynchronizeOnStartH264 ? [.mediaStarted] : []
@@ -99,14 +99,14 @@ public final class MediaChannelHandler: @unchecked Sendable {
             return try await onDataNext(write: write)
         case MediaCmd.touch:
             guard let touch = PxcTouchFrame.decode(message.body) else {
-                Log.w("LINK", "[\(tag)] 触控帧太短（\(message.body.count) 字节）\(message.body.hexDump(limit: 32))")
+                Log.w("LINK", "[\(tag)] [车机→手机] 触控帧太短（\(message.body.count) 字节）\(message.body.hexDump(limit: 32))")
                 return [.touchTooShort(message.body.count)]
             }
-            Log.i("LINK", "[\(tag)] 触控 \(touch) 长度=\(message.body.count)")
+            Log.i("LINK", "[\(tag)] [车机→手机] 触控 \(touch) 长度=\(message.body.count)")
             touchSink(touch)
             return [.touch(touch)]
         default:
-            Log.i("LINK", "[\(tag)] 媒体 cmdType=\(message.cmdType) 长度=\(message.body.count) token=\(message.token) \(message.body.prefix(32).hexDump(limit: 32))")
+            Log.i("LINK", "[\(tag)] [车机→手机] 媒体 cmdType=\(message.cmdType) 长度=\(message.body.count) token=\(message.token) \(message.body.prefix(32).hexDump(limit: 32))")
             return [.unknown(message.cmdType)]
         }
     }
@@ -115,20 +115,20 @@ public final class MediaChannelHandler: @unchecked Sendable {
 
     private func onConfigCapture(_ message: MediaMessage, write: @Sendable (Data) async throws -> Void) async throws -> [MediaChannelEvent] {
         let req = ConfigCaptureRequest(body: message.body)
-        Log.i("LINK", "[\(tag)] \(req.description) token=\(message.token)")
-        Log.i("LINK", "[\(tag)] REQ_CONFIG_CAPTURE 附加：\(req.extraFieldsDescription) 数据=\(message.body.hexDump(limit: 40))")
+        Log.i("LINK", "[\(tag)] [车机→手机] \(req.description) token=\(message.token)")
+        Log.i("LINK", "[\(tag)] [车机→手机] REQ_CONFIG_CAPTURE 附加：\(req.extraFieldsDescription) 数据=\(message.body.hexDump(limit: 40))")
         let profile = context.activeProfile
         if req.hasUsableSize {
             let canvas = req.canvas
             context.setCanvas(canvas)
             prepare(canvas, profile: profile)
-            Log.i("LINK", "[\(tag)] → RLY_CONFIG_CAPTURE(17) 编码器=\(req.replyEncoder) 宽=\(canvas.width) 高=\(canvas.height)")
+            Log.i("LINK", "[\(tag)] [手机→车机] → RLY_CONFIG_CAPTURE(17) 编码器=\(req.replyEncoder) 宽=\(canvas.width) 高=\(canvas.height)")
             try await write(req.reply().encoded())
             return [.canvasNegotiated(canvas)]
         }
         // Guard (not in Android): never reply a 0 dimension — keep the previous canvas.
         let kept = context.canvas
-        Log.e("LINK", "[\(tag)] !! REQ_CONFIG_CAPTURE 没有可用尺寸（\(req.deviceWidth)x\(req.deviceHeight)）——保留 \(kept.width)x\(kept.height)")
+        Log.e("LINK", "[\(tag)] [车机→手机] !! REQ_CONFIG_CAPTURE 没有可用尺寸（\(req.deviceWidth)x\(req.deviceHeight)）——保留 \(kept.width)x\(kept.height)")
         let reply = ConfigCaptureReply(encoder: req.replyEncoder, width: kept.width, height: kept.height,
                                        supportExtendProtocol: req.supportExtendProtocol)
         prepare(kept, profile: profile)
@@ -161,30 +161,30 @@ public final class MediaChannelHandler: @unchecked Sendable {
             // The dash always speaks the control handshake on :10922 before it pulls video; a
             // peer that never did gets no picture of the rider's map (SEC-3).
             Log.shared.throttled("refused-\(tag)", interval: 5, .warn, "LINK",
-                                 "[\(tag)] !! 一个没做过控制握手的对端发来 REQ_RV_DATA_NEXT(114)——不给画面")
+                                 "[\(tag)] [车机→手机] !! 一个没做过控制握手的对端发来 REQ_RV_DATA_NEXT(114)——不给画面")
             return [.pullRefused]
         }
         pullLogCount += 1
         if pullLogCount <= 5 || pullLogCount % 60 == 0 {
-            Log.i("LINK", "[\(tag)] 车机拉帧 REQ_RV_DATA_NEXT(114) #\(pullLogCount)")
+            Log.i("LINK", "[\(tag)] [车机→手机] 车机拉帧 REQ_RV_DATA_NEXT(114) #\(pullLogCount)")
         }
         stats.recordPull()
         guard let frame = await frameSource.nextFrame(timeout: framePullTimeout) else {
             stats.recordMissedPull()
-            Log.shared.throttled("no-frame-\(tag)", interval: 1, .warn, "LINK", "[\(tag)] REQ_RV_DATA_NEXT(114)：没有就绪的画面")
+            Log.shared.throttled("no-frame-\(tag)", interval: 1, .warn, "LINK", "[\(tag)] [车机→手机] REQ_RV_DATA_NEXT(114)：没有就绪的画面")
             return [.pullMissed]
         }
         guard !frame.accessUnit.isEmpty else {
             // Never send a zero-size frame (media-video.md §15.2).
             stats.recordMissedPull()
-            Log.w("LINK", "[\(tag)] REQ_RV_DATA_NEXT(114)：画面源返回空帧——不发")
+            Log.w("LINK", "[\(tag)] [车机→手机] REQ_RV_DATA_NEXT(114)：画面源返回空帧——不发")
             return [.pullMissed]
         }
         let bytes = frame.wireBytes
         try await write(bytes) // ONE write: [size i32 LE][Annex-B AU]
         let n = stats.recordFrameSent(wireBytes: bytes.count, keyframe: frame.isKeyframe)
         if n <= 5 || n % 60 == 0 {
-            Log.i("LINK", "[\(tag)] 已发帧 #\(n)（\(frame.accessUnit.count) 字节\(frame.isKeyframe ? "，关键帧" : "")）")
+            Log.i("LINK", "[\(tag)] [手机→车机] 已发帧 #\(n)（\(frame.accessUnit.count) 字节\(frame.isKeyframe ? "，关键帧" : "")）")
         }
         return [.frameSent(number: n, bytes: bytes.count, keyframe: frame.isKeyframe)]
     }

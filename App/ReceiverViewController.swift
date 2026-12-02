@@ -30,6 +30,8 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
     private let bsdOverlay = BsdRadarOverlay()
     private var latestBsdWarning = BsdRadarBLE.Warning()
     private var latestBsdAttitude = BsdRadarBLE.Attitude()
+    /// BSD 雷达 BLE 是否已连接：只有 connected 才把盲区色条合成进画面，其它状态一律不显示。
+    private var bsdRadarConnected = false
     /// EasyConn：等车机报画布后再启动 CarPlay 的挂起动作（1.0.83 的 pendingCarPlayStart）。
     private var pendingCarPlayStart: (() -> Void)?
     private var carPlayStartDeadline: DispatchWorkItem?
@@ -942,15 +944,25 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
         bsdRadar.onWarning = { [weak self] warning in
             guard let self else { return }
             self.latestBsdWarning = warning
+            guard self.bsdRadarConnected else { return }
             self.receiver.setBsdRadarOverlay(self.bsdOverlay.render(warning, self.latestBsdAttitude))
         }
         bsdRadar.onAttitude = { [weak self] attitude in
             guard let self else { return }
             self.latestBsdAttitude = attitude
+            guard self.bsdRadarConnected else { return }
             self.receiver.setBsdRadarOverlay(self.bsdOverlay.render(self.latestBsdWarning, attitude))
         }
         bsdRadar.onState = { [weak self] state in self?.log("BSD雷达：" + state) }
-        bsdRadar.onConnection = { [weak self] state in self?.easyConnPanel.setBsdState(state) }
+        bsdRadar.onConnection = { [weak self] state in
+            guard let self else { return }
+            self.bsdRadarConnected = (state == .connected)
+            self.easyConnPanel.setBsdState(state)
+            if !self.bsdRadarConnected {
+                self.bsdOverlay.clear()
+                self.receiver.setBsdRadarOverlay(nil)
+            }
+        }
         bsdRadar.start()
         startLiveInfoTimer()
         // 车把按键日志视图（只读，可复制）。

@@ -622,7 +622,7 @@ final class LinkSession: @unchecked Sendable {
                     return
                 }
                 beats += 1
-                if beats <= 3 || beats % 15 == 0 { Log.i("LINK", "[心跳] → PXC \(label) 心跳 #\(beats)（0x70000000，固定内容）") }
+                if beats <= 3 || beats % 15 == 0 { Log.i("LINK", "[心跳] [手机→车机] → PXC \(label) 心跳 #\(beats)（0x70000000，固定内容）") }
             }
         }
         let kept: Bool = withLock {
