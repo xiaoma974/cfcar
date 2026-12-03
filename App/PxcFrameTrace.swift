@@ -72,7 +72,8 @@ public enum FrameTrace {
         Log.i("LINK", "[\(tag)] [\(direction)] \(line)")
     }
 
-    /// 正文摘要：文本优先（转义换行），否则 hex；正文截断，原始字节已经全量打印。
+    /// 正文摘要：文本优先（转义换行），否则 hex。上限放得很宽，正常帧（CLIENT_INFO 等）完整显示，
+    /// 只对恶意超大正文兜底，避免刷爆日志环。
     private static func summary(_ data: Data) -> String {
         let text = String(decoding: data, as: UTF8.self)
         let printable = !text.isEmpty && text.unicodeScalars.allSatisfy { s in
@@ -85,8 +86,8 @@ public enum FrameTrace {
             let clean = text
                 .replacingOccurrences(of: "\r", with: "")
                 .replacingOccurrences(of: "\n", with: "\\n")
-            return clean.count > 200 ? String(clean.prefix(200)) + "…" : clean
+            return clean.count > 4000 ? String(clean.prefix(4000)) + "…" : clean
         }
-        return data.hexDump(limit: 48)
+        return data.hexDump(limit: 256)
     }
 }
