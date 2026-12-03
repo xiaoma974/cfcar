@@ -149,4 +149,48 @@ public enum PxcCmd {
         default: return "?"
         }
     }
+
+    /// 中文功能名（对齐 fakedash official_app_dash.py 的 CTRL_NAMES_CN，用于详细帧日志）。
+    public static func nameCN(of cmd: UInt32) -> String {
+        switch cmd {
+        case channelCarCtrl: return "CAR_CTRL选通道1"
+        case channelCarCtrlAck: return "CAR_CTRL_ACK"
+        case channelCarData: return "CAR_DATA选通道2"
+        case channelCarDataAck: return "CAR_DATA_ACK"
+        case mdnsRespond: return "探测probe"
+        case mdnsRespondAck: return "探测回复"
+        case heartbeat: return "心跳"
+        case heartbeatAck: return "心跳回复"
+        case clientInfo: return "CLIENT_INFO(车机身份)"
+        case clientInfoReply: return "CLIENT_INFO(手机身份)"
+        case querySpeed: return "QUERY_SPEED查速度"
+        case querySpeedReply: return "QUERY_SPEED回复"
+        case checkSn: return "CHECK_SN序列号校验"
+        case checkSnAck: return "CHECK_SN空ack"
+        case checkSnResult: return "CHECK_SN结果"
+        case checkSnResultAck: return "CHECK_SN结果ack"
+        case huTimeSync: return "时间同步"
+        case huTimeSyncAck: return "时间同步回复"
+        case huQueryTime: return "查询时间"
+        case huQueryTimeAck: return "查询时间回复"
+        case logReport: return "日志上报"
+        case logReportAck: return "日志上报ack"
+        case otaFtpInfo: return "OTA/FTP账号"
+        case mediaFeatureConfig: return "媒体功能开关"
+        case naviFeatureNotify: return "导航图标上限"
+        case periodicNotify: return "周期通知10750"
+        case notify10430: return "通知10430"
+        case bluetoothNotify: return "蓝牙状态"
+        case voiceGrammarNotify: return "语音语法"
+        case screenTouch: return "SCREEN_TOUCH(R2A)"
+        case mirrorStart: return "镜像开始"
+        case mirrorStop: return "镜像停止"
+        case rvInfo: return "RVINFO"
+        case screenEvent: return "屏幕事件"
+        case startOverlay: return "开始覆盖"
+        case authHuid: return "认证HUID"
+        case remoteAuthResult: return "远程认证结果"
+        default: return name(of: cmd)
+        }
+    }
 }

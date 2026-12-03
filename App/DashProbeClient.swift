@@ -118,13 +118,13 @@ struct DashProbeClient: Sendable {
             untrack(stream)
         }
         do {
-            Log.i("LINK", "[探测] [手机→车机] → 发探测帧 MDNS_RESPOND (0x70000010) \(PxcProbe.payloadJSON)")
+            FrameTrace.logControl("手机→车机", PxcProbe.frame, tag: "探测")
             try await stream.write(PxcProbe.frameBytes)
             let reply = try await LinkIO.withDeadline(readTimeout, closing: stream) {
                 try await PxcFrame.read(from: stream)
             }
             let body = reply.payloadText
-            Log.i("LINK", "[探测] [车机→手机] ← 收到 cmd=\(reply.cmdHex) \(body)")
+            FrameTrace.logControl("车机→手机", reply, tag: "探测")
             if PxcProbe.isAccepted(reply) {
                 Log.i("LINK", "[探测] *** 已通过——车机现在应该回连我们的端口 ***")
                 return .accepted

@@ -172,6 +172,7 @@ final class LinkSession: @unchecked Sendable {
     // MARK: Lifecycle
 
     func begin() {
+        FrameTrace.reset()
         spawn { [self] in await self.run() }
     }
 
@@ -507,6 +508,7 @@ final class LinkSession: @unchecked Sendable {
                 Log.i("LINK", "[\(tag)] 读取错误：\(error)")
                 return
             }
+            FrameTrace.logControl("车机→手机", frame, tag: tag)
             let response = handler.handle(frame)
             // Publish first (profile / dash info are current by the time the dash reads the reply);
             // the heartbeat's first beat is one interval after the select, so it still follows the ack.
@@ -525,6 +527,7 @@ final class LinkSession: @unchecked Sendable {
                 }
             }
             for reply in response.replies {
+                FrameTrace.logControl("手机→车机", reply, tag: tag)
                 do {
                     try await conn.writeLock.write(reply.encoded(), to: conn.stream)
                 } catch {
@@ -559,6 +562,7 @@ final class LinkSession: @unchecked Sendable {
                 Log.i("LINK", "[\(tag)] \(error)")
                 return
             }
+            FrameTrace.logMedia("车机→手机", message, tag: tag)
             let events: [MediaChannelEvent]
             do {
                 events = try await handler.handle(message) { data in try await stream.write(data) }
@@ -611,18 +615,16 @@ final class LinkSession: @unchecked Sendable {
         let beat = PxcFrame(cmd: PxcCmd.heartbeat).encoded()
         let task = Task { [weak self] in
             Log.i("LINK", "[心跳] PXC \(label) 心跳已开始（每 \(Int(interval * 1000)) 毫秒发一次 0x70000000）")
-            var beats = 0
             while true {
                 guard await LinkIO.sleep(interval) else { return }
                 guard let self, self.isOpen(conn) else { return }
                 do {
+                    FrameTrace.logControl("手机→车机", PxcFrame(cmd: PxcCmd.heartbeat), tag: ":\(conn.port)")
                     try await conn.writeLock.write(beat, to: conn.stream)
                 } catch {
                     Log.w("LINK", "[心跳] PXC \(label) 心跳发送失败：\(error)")
                     return
                 }
-                beats += 1
-                if beats <= 3 || beats % 15 == 0 { Log.i("LINK", "[心跳] [手机→车机] → PXC \(label) 心跳 #\(beats)（0x70000000，固定内容）") }
             }
         }
         let kept: Bool = withLock {

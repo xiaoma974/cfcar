@@ -58,6 +58,27 @@ public enum MediaCmd {
         default: return "?"
         }
     }
+
+    /// 中文功能名（对齐 fakedash official_app_dash.py 的 MEDIA_NAMES_CN，用于详细帧日志）。
+    public static func nameCN(of cmd: Int16) -> String {
+        switch cmd {
+        case reqConfigCapture: return "画布协商16"
+        case rlyConfigCapture: return "画布回复17"
+        case touch: return "触摸32"
+        case reqGetVersion: return "查版本48"
+        case rlyGetVersion: return "版本回复49"
+        case reqHeartbeat: return "媒体心跳64"
+        case rlyHeartbeat: return "心跳回复65"
+        case reqConfigCaptureExtend: return "扩展配置96"
+        case rlyConfigCaptureExtend: return "扩展回复97"
+        case reqDataStart: return "开始传输112"
+        case rlyDataStart: return "开始回复113"
+        case reqDataNext: return "拉帧114"
+        case reqStartH264: return "启动H264(128)"
+        case rlyStartH264: return "H264回复129"
+        default: return name(of: cmd)
+        }
+    }
 }
 
 /// One ReqBase message (header + body).

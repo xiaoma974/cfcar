@@ -49,18 +49,10 @@ public final class ControlChannelHandler: @unchecked Sendable {
     private let lock = NSLock()
     private var selectedChannels: Set<String> = []
     private var _channel: PxcChannel?
-    private var heartbeatCount = 0
 
     public init(context: LinkSessionContext, tag: String = ":10922") {
         self.context = context
         self.tag = tag
-    }
-
-    /// 心跳帧内容固定，节流打印：前 3 次 + 每 15 次一条。
-    private func nextHeartbeatLogCount() -> Int {
-        lock.lock(); defer { lock.unlock() }
-        heartbeatCount += 1
-        return heartbeatCount
     }
 
     /// CLIENT_INFO / CHECK_SN payloads larger than this are not parsed (real ones are < 1 KiB; frames
@@ -89,28 +81,16 @@ public final class ControlChannelHandler: @unchecked Sendable {
         case PxcCmd.clientInfo:
             return onClientInfo(frame)
         case PxcCmd.querySpeed:
-            Log.i("LINK", "[\(tag)] [车机→手机] QUERY_SPEED \(Self.loggable(frame)) → 回复 0x10691")
             return ControlChannelResponse(replies: [PxcFrame(cmd: PxcCmd.querySpeedReply)])
         case PxcCmd.checkSn:
             return onCheckSn(frame)
         case PxcCmd.heartbeat:
-            let n = nextHeartbeatLogCount()
-            if n <= 3 || n % 15 == 0 { Log.i("LINK", "[\(tag)] [车机→手机] 车机心跳 0x70000000 → 回复 0x70000001（#\(n)，固定内容）") }
             return ControlChannelResponse(replies: [PxcFrame(cmd: PxcCmd.heartbeatAck)])
         case PxcCmd.heartbeatAck, PxcCmd.checkSnResultAck:
-            if frame.cmd == PxcCmd.heartbeatAck {
-                let n = nextHeartbeatLogCount()
-                if n <= 3 || n % 15 == 0 { Log.i("LINK", "[\(tag)] [车机→手机] 车机心跳 ack（#\(n)，固定内容）") }
-            } else {
-                Log.i("LINK", "[\(tag)] [车机→手机] 车机 CHECK_SN_RESULT ack（\(frame.cmdHex)）")
-            }
             return ControlChannelResponse() // acks from the bike — nothing to do
         case PxcCmd.huTimeSync:
             return onTimeSync(frame)
         case PxcCmd.huQueryTime:
-            Log.i("LINK", "[CLOCK-LAB] [车机→手机] HU_QUERY_TIME 长度=\(frame.payload.count) → 0x10451 空应答")
-            let channel = context.clientInfo?.channel.trimmingCharacters(in: .whitespaces) ?? ""
-            Log.i("LINK", "[\(tag)] [车机→手机] HU_QUERY_TIME (0x10450) 长度=\(frame.payload.count) 通道=\(channel.isEmpty ? "-" : channel) → 0x10451 空应答")
             return ControlChannelResponse(replies: [HuQueryTime.replyFrame()])
         default:
             return ackUnknown(frame)
@@ -122,8 +102,6 @@ public final class ControlChannelHandler: @unchecked Sendable {
         let first = selectedChannels.insert(ch.rawValue).inserted && selectedChannels.count == 1
         if _channel == nil { _channel = ch }
         lock.unlock()
-        let hex = ch == .carCtrl ? "0x10000" : "0x20000"
-        Log.i("LINK", "[\(tag)] [车机→手机] 车机选择 \(ch.rawValue)（\(hex)）→ 确认 \(PxcCmd.hex(ack))")
         return ControlChannelResponse(replies: [PxcFrame(cmd: ack)], events: [.channelSelected(ch, startHeartbeat: first)])
     }
 
@@ -133,7 +111,6 @@ public final class ControlChannelHandler: @unchecked Sendable {
             return ControlChannelResponse(events: [.clientInfoUnparsable(Self.loggable(frame))])
         }
         let text = frame.payloadText
-        Log.i("LINK", "[\(tag)] [车机→手机] *** 收到车机 CLIENT_INFO *** \(text)")
         guard let info = BikeClientInfo.parse(text) else {
             Log.e("LINK", "[\(tag)] !! CLIENT_INFO 解析失败——不回复（与 Android 一致）；车机可能会卡住。长度=\(frame.payload.count) hex=\(frame.payload.prefix(48).hexString)")
             return ControlChannelResponse(events: [.clientInfoUnparsable(text)])
@@ -141,16 +118,13 @@ public final class ControlChannelHandler: @unchecked Sendable {
         Log.i("LINK", "[\(tag)] 车机触控=\(info.supportsScreenTouch) 支持HID=\(info.optBoolean("supportHID")) 支持镜像覆盖触控=\(info.optBoolean("supportMirrorOverlayTouch")) Wi-Fi套接字超时=\(info.socketTimeoutSeconds.map(String.init) ?? "-")")
         let (profile, reply, dash) = context.applyClientInfo(info, tag: tag)
         let replyFrame = PhoneClientInfoReply.frame(reply)
-        Log.i("LINK", "[\(tag)] [手机→车机] → CLIENT_INFO 回复 \(String(reply.jsonString.prefix(180)))…")
         return ControlChannelResponse(replies: [replyFrame], events: [.dashIdentified(dash, profile)])
     }
 
     private func onCheckSn(_ frame: PxcFrame) -> ControlChannelResponse {
-        Log.i("LINK", "[\(tag)] [车机→手机] 车机发来 CHECK_SN：\(Self.loggable(frame))")
         // An oversized payload is answered like an unparsable one (empty id), without parsing it.
         let serial = frame.payload.count <= Self.maxJSONPayloadBytes ? CheckSn.serial(from: frame.payload) : ""
         let result = CheckSn.result(serial: serial)
-        Log.i("LINK", "[\(tag)] [手机→车机] → CHECK_SN_RESULT \(CheckSn.result(serial: serial).jsonString)")
         return ControlChannelResponse(
             replies: [PxcFrame(cmd: PxcCmd.checkSnAck), PxcFrame(cmd: PxcCmd.checkSnResult, payload: result.jsonData)],
             events: [.checkSnCompleted(serial: serial)])
@@ -158,11 +132,7 @@ public final class ControlChannelHandler: @unchecked Sendable {
 
     private func onTimeSync(_ frame: PxcFrame) -> ControlChannelResponse {
         let ack = context.timeSyncAck(for: frame)
-        let note = context.noteTimeSync()
-        if note.log {
-            Log.i("LINK", "[CLOCK-LAB] [车机→手机] HU_TIME_SYNC → \(context.timeSyncForcePhone ? "用手机时间" : "回显")")
-            Log.i("LINK", "[\(tag)] [车机→手机] HU_TIME_SYNC #\(note.count) 长度=\(frame.payload.count) → 确认 0x10601 模式=\(ack.mode.rawValue) 时间=\(ack.stamp)")
-        }
+        _ = context.noteTimeSync()
         return ControlChannelResponse(replies: [PxcFrame(cmd: PxcCmd.huTimeSyncAck, payload: ack.payload)],
                                       events: [.timeSync(ack.mode)])
     }
@@ -171,10 +141,6 @@ public final class ControlChannelHandler: @unchecked Sendable {
     /// burst and newer CFDL16 units gate the media ports on these acks).
     private func ackUnknown(_ frame: PxcFrame) -> ControlChannelResponse {
         let ack = PxcCmd.reply(to: frame.cmd)
-        let body = frame.payload.isEmpty ? "" : Self.loggable(frame)
-        let hex = frame.payload.isEmpty ? "" : " hex=" + frame.payload.prefix(48).hexString
-        let marker = frame.cmd == PxcCmd.screenTouch ? " *** SCREEN_TOUCH ***" : ""
-        Log.i("LINK", "[\(tag)] [车机→手机] CFDL26 控制 \(frame.cmdHex)（\(PxcCmd.name(of: frame.cmd))）\(marker) 长度=\(frame.payload.count) \(body)\(hex) → 确认 \(PxcCmd.hex(ack))（空）")
         return ControlChannelResponse(replies: [PxcFrame(cmd: ack)], events: [.acked(request: frame.cmd)])
     }
 }
