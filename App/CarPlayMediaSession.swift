@@ -245,9 +245,16 @@ final class CarPlayMediaSession {
         flushNightMode()
         // workaround: CarPlay 重连后，iOS 的「多媒体键」通道要等 now-playing 会话重建才激活，
         // 旋钮/触摸不受影响，所以只有播放/上一首/下一首失效。这里主动发一次 play 唤醒它。
-        if audioEnabled && RemoteKeypadBLE.mediaWakeEnabled {
-            _ = sendHID(CarPlayInfo.HID.media, Data([CarPlayInfo.MediaKey.play.rawValue]), label: CWL("媒体通道唤醒"))
-            _ = sendHID(CarPlayInfo.HID.media, Data([0]), label: CWL("媒体通道唤醒"))
+        // 手机输出（audioEnabled=false）时同样要唤醒：否则 now-playing 永不激活，媒体键一直失效。
+        if RemoteKeypadBLE.mediaWakeEnabled {
+            let wakeOnce = { [weak self] in
+                guard let self, self.hasEventChannel else { return }
+                _ = self.sendHID(CarPlayInfo.HID.media, Data([CarPlayInfo.MediaKey.play.rawValue]), label: CWL("媒体通道唤醒"))
+                _ = self.sendHID(CarPlayInfo.HID.media, Data([0]), label: CWL("媒体通道唤醒"))
+            }
+            wakeOnce()
+            queue.asyncAfter(deadline: .now() + 1.5) { wakeOnce() }
+            queue.asyncAfter(deadline: .now() + 4.0) { wakeOnce() }
         }
     }
     var hasEventChannel: Bool { event != nil && eventCipher != nil }
