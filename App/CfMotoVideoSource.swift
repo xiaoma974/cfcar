@@ -192,6 +192,8 @@ final class CfMotoVideoSource: VideoFrameSource, @unchecked Sendable {
     /// Cached copy of CfMotoTuning.staticPadEnabled: the pull path runs many times a second and a
     /// UserDefaults read per pull is not free. Refreshed whenever the tuning is applied.
     private var staticPadOn = false
+    /// Cached copy of CfMotoTuning.staticPFrame: 静止时发 skip P 帧（对标春风 6.2）还是补帧 IDR。
+    private var staticPFrameOn = false
     /// Latest static-pad outcome, for the line under the bitrate readout.
     private var lastPadNote = ""
     /// How many times the current pad has been served since it was generated.
@@ -299,6 +301,7 @@ final class CfMotoVideoSource: VideoFrameSource, @unchecked Sendable {
         encoderSettings = CfMotoVideoSource.tuned(encoderSettings)
         let stalePadForTuning = padEncoder
         staticPadOn = CfMotoTuning.staticPadEnabled
+        staticPFrameOn = CfMotoTuning.staticPFrame
         bufferDepth = CfMotoTuning.bufferDepth
         idrGiveUpAfter = CfMotoTuning.idrWaitSeconds
         staticIdleSeconds = CfMotoTuning.staticIdleSeconds
@@ -348,6 +351,7 @@ final class CfMotoVideoSource: VideoFrameSource, @unchecked Sendable {
         self.canvas = canvas
         self.encoderSettings = CfMotoVideoSource.tuned(parameters)
         self.staticPadOn = CfMotoTuning.staticPadEnabled
+        self.staticPFrameOn = CfMotoTuning.staticPFrame
         self.bufferDepth = CfMotoTuning.bufferDepth
         self.idrGiveUpAfter = CfMotoTuning.idrWaitSeconds
         self.staticIdleSeconds = CfMotoTuning.staticIdleSeconds
@@ -674,6 +678,25 @@ final class CfMotoVideoSource: VideoFrameSource, @unchecked Sendable {
         let cachedKeyframe = lastKeyframeAU
         let pictureIdle = ProcessInfo.processInfo.systemUptime - lastPictureUptime
         lock.unlock()
+        // 静止发 P 帧（对标春风 6.2 的 GOP 推流）：静止时持续编 skip P 帧，车机保持上一个
+        // 全质量 IDR 的画面，所以又清晰又省码率。需要车机解码器支持 P 帧；花屏/卡住就关掉
+        // 回退到下面的补帧/缓存 IDR。
+        if !dirty, staticPFrameOn, let prepared, let canvas {
+            if let frame = encode(prepared, canvas: canvas, force: false) {
+                lock.lock()
+                servedCount += 1
+                encodedCount += 1
+                pictureDirty = false
+                lastServedWasKeyframe = frame.isKeyframe
+                noteServed(frame.data.count, keyframe: frame.isKeyframe)
+                sequence &+= 1
+                let seq = sequence
+                lock.unlock()
+                return EncodedFrame(accessUnit: frame.data, isKeyframe: frame.isKeyframe,
+                                    presentationTime: ProcessInfo.processInfo.systemUptime, sequence: seq)
+            }
+            // encode 失败（丢帧/编码器重建中）则落到补帧/缓存分支兜底。
+        }
         // Only reuse the cache when the frame already sent *was* a keyframe: then the cache and the
         // current picture agree. If the last frame was a P, the cached IDR is older than the picture
         // in hand, and resending it is how the progress bar walked backwards (52 s, 51 s, 52 s).
@@ -1064,6 +1087,9 @@ final class CfMotoVideoSource: VideoFrameSource, @unchecked Sendable {
                     self.lock.lock(); self.encodedResult = outcome; self.lock.unlock()
                 }
                 encodedResult = nil
+                // 新编码器会话没有参考帧，下一帧必须强制 IDR（P 帧模式下尤为重要，
+                // 否则 force=false 的 P 帧会参考一个不存在的画面）。
+                lastKeyframe = -.infinity
                 lock.unlock()
             } else {
                 lock.unlock()

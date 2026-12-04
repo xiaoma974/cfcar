@@ -57,6 +57,12 @@ final class BsdRadarBLE: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
         case failed
     }
 
+    /// 总开关持久化：上次开启过，这次启动就自动扫描（对齐蓝牙遥控的做法）。
+    static var isEnabled: Bool {
+        get { UserDefaults.standard.bool(forKey: "bsdRadarEnabled") }
+        set { UserDefaults.standard.set(newValue, forKey: "bsdRadarEnabled") }
+    }
+
     /// 每收到一次 Status 通知就回调一次（主线程）。
     var onWarning: ((Warning) -> Void)?
     /// 每收到一次 attitude 通知就回调一次（主线程，20Hz）。
@@ -65,6 +71,8 @@ final class BsdRadarBLE: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
     var onConnection: ((ConnectionState) -> Void)?
     /// 连接/扫描状态文案（主线程）。
     var onState: ((String) -> Void)?
+    /// 每收到一次原始 BLE 数据就回调一次（主线程，供日志框打印「收到什么」）。
+    var onData: ((String) -> Void)?
 
     private enum UUIDs {
         static let service = CBUUID(string: "8E7A0000-5C2D-4B7A-9F31-7D1B5D300001")
@@ -96,6 +104,7 @@ final class BsdRadarBLE: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
     func start() {
         queue.async { [self] in
             started = true
+            Self.isEnabled = true
             beginScan()
         }
     }
@@ -103,6 +112,7 @@ final class BsdRadarBLE: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
     func stop() {
         queue.async { [self] in
             started = false
+            Self.isEnabled = false
             connecting = false
             connected = false
             central?.stopScan()
@@ -243,6 +253,7 @@ final class BsdRadarBLE: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
 
     private func parseStatus(_ data: Data) {
         guard data.count >= 6 else { return }
+        deliverData("STATUS", data)
         let flags = data[data.startIndex + 1]
         var warning = lastWarning
         warning.radarOnline = flags & 0x01 != 0
@@ -255,6 +266,7 @@ final class BsdRadarBLE: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
 
     private func parseTracks(_ data: Data) {
         guard data.count >= 5 else { return }
+        deliverData("TRACKS", data)
         let bytes = [UInt8](data)
         guard bytes[0] == 2 else { return }   // BLE 协议版本
         let sequence = bytes[1]
@@ -336,6 +348,12 @@ final class BsdRadarBLE: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
     private func deliver(_ warning: Warning) {
         let callback = onWarning
         DispatchQueue.main.async { callback?(warning) }
+    }
+
+    private func deliverData(_ label: String, _ data: Data) {
+        let hex = data.map { String(format: "%02X", Int($0)) }.joined(separator: " ")
+        let callback = onData
+        DispatchQueue.main.async { callback?("[\(label)] \(hex)") }
     }
 
     private func report(_ message: String) {

@@ -33,6 +33,8 @@ final class CfMotoEasyConnPanel {
     var handlebarRow: SettingsRow?
     /// 蓝牙遥控入口行，由宿主（ReceiverViewController）注入，插在「车把按键」下方。
     var remoteKeypadRow: SettingsRow?
+    /// BSD 盲区雷达入口行，由宿主（ReceiverViewController）注入，插在「蓝牙遥控」下方。
+    var bsdRow: SettingsRow?
 
     private let portField: UITextField = {
         let field = UITextField()
@@ -50,6 +52,7 @@ final class CfMotoEasyConnPanel {
     private let canvasField = CfMotoEasyConnPanel.plainField("1024x512")
     private let baselineSwitch = UISwitch()
     private let staticPadSwitch = UISwitch()
+    private let pFrameSwitch = UISwitch()
     private let bufferDepthField = CfMotoEasyConnPanel.numberField("6", decimal: false)
     private let idrWaitField = CfMotoEasyConnPanel.numberField("2.0", decimal: true)
     private let staticIdleField = CfMotoEasyConnPanel.numberField("0.35", decimal: true)
@@ -76,15 +79,7 @@ final class CfMotoEasyConnPanel {
         return view
     }()
 
-    /// BSD 盲区雷达 BLE 连接状态标签（成功/失败提醒）。
-    private let bsdStateLabel: UILabel = {
-        let label = UILabel()
-        label.font = .preferredFont(forTextStyle: .subheadline)
-        label.numberOfLines = 0
-        label.text = CWL("BSD 盲区雷达：未连接")
-        label.textColor = .secondaryLabel
-        return label
-    }()
+    /// BSD 盲区雷达 BLE 状态已移到独立页面（bsdRadarPage），这里不再占用面板顶部。
 
     /// 设备信息框（软件版本 / iOS 版本 / Wi-Fi 名 / 本机 IP）：和日志框同样式，只读、可复制。
     private let infoBox: UITextView = {
@@ -117,7 +112,7 @@ final class CfMotoEasyConnPanel {
         }
         portField.addTarget(self, action: #selector(commitPort), for: .editingDidEnd)
         portField.addTarget(self, action: #selector(commitPort), for: .editingDidEndOnExit)
-        for toggle in [baselineSwitch, staticPadSwitch, allIntraSwitch] {
+        for toggle in [baselineSwitch, staticPadSwitch, allIntraSwitch, pFrameSwitch] {
             toggle.addTarget(self, action: #selector(commitTuning), for: .valueChanged)
         }
         contentScaleSlider.minimumValue = 0.5
@@ -143,7 +138,6 @@ final class CfMotoEasyConnPanel {
                       + "「端口测试」在车机应答后会顺便问出它的分辨率，直接显示在按钮上。"
                       + "声音走 iPhone 或蓝牙，触控暂不支持。",
                 [
-                    .note(bsdStateLabel),
                     addressRow,
                     .field(CWL("EasyConn 端口"), portField, placeholder: "10930"),
                     .field(CWL("连不上自动停止（分钟，0 关）"), connectTimeoutField, placeholder: "5"),
@@ -158,7 +152,7 @@ final class CfMotoEasyConnPanel {
                     .action(testPatternTitle, icon: testPatternIcon, detail: { [weak self] in self?.testPatternDetail }) { [weak self] in
                         self?.toggleTestPattern()
                     },
-                ] + (handlebarRow.map { [$0] } ?? []) + (remoteKeypadRow.map { [$0] } ?? []) + [
+                ] + (handlebarRow.map { [$0] } ?? []) + (remoteKeypadRow.map { [$0] } ?? []) + (bsdRow.map { [$0] } ?? []) + [
                     .view(infoBox),
                     .view(logView),
                     .action(CWL("浏览器打开实时日志"), icon: ("safari", .systemBlue),
@@ -185,12 +179,14 @@ final class CfMotoEasyConnPanel {
                     .field(CWL("固定画布（留空跟随车机）"), canvasField, placeholder: "1024x512"),
                     .control(CWL("强制 Baseline 3.1"), baselineSwitch),
                     .control(CWL("静止画面用轻量补帧"), staticPadSwitch),
+                    .control(CWL("静止画面发 P 帧（实验）"), pFrameSwitch),
+                    .note(CWL("打开后静止时发 skip P 帧（对标春风 6.2）：车机保持上一张全质量画面，又清晰又省码率。需要车机解码器支持 P 帧；花屏/卡住就关掉。开启时忽略下方补帧参数。")),
                     .field(CWL("缓存深度（帧）"), bufferDepthField, placeholder: "6"),
                     .field(CWL("等关键帧上限（秒）"), idrWaitField, placeholder: "2.0"),
                     .field(CWL("静止判定（秒）"), staticIdleField, placeholder: "0.35"),
-                    .field(CWL("补帧最小节省（%）"), staticPadSavingField, placeholder: "30"),
-                    .field(CWL("补帧码率上限（Mbps）"), staticPadMaxField, placeholder: "0.8"),
-                    .field(CWL("补帧画质（0.05–0.5）"), staticPadQualityField, placeholder: "0.15"),
+                    .field(CWL("补帧最小节省（%）"), staticPadSavingField, placeholder: "10"),
+                    .field(CWL("补帧码率上限（Mbps）"), staticPadMaxField, placeholder: "2.0"),
+                    .field(CWL("补帧画质（0.05–0.5）"), staticPadQualityField, placeholder: "0.35"),
                     .control(CWL("强制全关键帧"), allIntraSwitch),
                     .control(CWL("内容缩放"), contentScaleSlider),
                     .note(contentScaleLabel),
@@ -215,27 +211,6 @@ final class CfMotoEasyConnPanel {
                     .note(CWL("内容缩放：把 CarPlay 画面等比缩小并居中、四周留黑边，供圆形仪表屏避开边缘裁剪；编码尺寸不变。")),
                 ]),
         ]
-    }
-
-    /// BSD 盲区雷达 BLE 连接状态上屏。
-    func setBsdState(_ state: BsdRadarBLE.ConnectionState) {
-        switch state {
-        case .idle:
-            bsdStateLabel.text = CWL("BSD 盲区雷达：未连接")
-            bsdStateLabel.textColor = .secondaryLabel
-        case .scanning:
-            bsdStateLabel.text = CWL("BSD 盲区雷达：扫描中…")
-            bsdStateLabel.textColor = .systemOrange
-        case .connecting:
-            bsdStateLabel.text = CWL("BSD 盲区雷达：连接中…")
-            bsdStateLabel.textColor = .systemOrange
-        case .connected:
-            bsdStateLabel.text = CWL("BSD 盲区雷达：已连接 ✓")
-            bsdStateLabel.textColor = .systemGreen
-        case .failed:
-            bsdStateLabel.text = CWL("BSD 盲区雷达：连接失败 / 已断开 ✗")
-            bsdStateLabel.textColor = .systemRed
-        }
     }
 
     private var addressRow: SettingsRow {
@@ -490,6 +465,7 @@ final class CfMotoEasyConnPanel {
         CfMotoTuning.canvasOverride = canvasField.text
         CfMotoTuning.forceBaseline = baselineSwitch.isOn
         CfMotoTuning.staticPadEnabled = staticPadSwitch.isOn
+        CfMotoTuning.staticPFrame = pFrameSwitch.isOn
         if let value = Int((bufferDepthField.text ?? "").trimmingCharacters(in: .whitespaces)) { CfMotoTuning.bufferDepth = value }
         if let value = number(idrWaitField) { CfMotoTuning.idrWaitSeconds = value }
         if let value = number(staticIdleField) { CfMotoTuning.staticIdleSeconds = value }
@@ -524,6 +500,7 @@ final class CfMotoEasyConnPanel {
         canvasField.text = CfMotoTuning.canvasOverride ?? ""
         baselineSwitch.isOn = CfMotoTuning.forceBaseline
         staticPadSwitch.isOn = CfMotoTuning.staticPadEnabled
+        pFrameSwitch.isOn = CfMotoTuning.staticPFrame
         bufferDepthField.text = "\(CfMotoTuning.bufferDepth)"
         idrWaitField.text = trimmed(CfMotoTuning.idrWaitSeconds, digits: 1)
         staticIdleField.text = trimmed(CfMotoTuning.staticIdleSeconds, digits: 2)

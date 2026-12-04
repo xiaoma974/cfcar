@@ -36,6 +36,11 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
     private var latestBsdAttitude = BsdRadarBLE.Attitude()
     /// BSD 雷达 BLE 是否已连接：只有 connected 才把盲区色条合成进画面，其它状态一律不显示。
     private var bsdRadarConnected = false
+    private var bsdConnectionState: BsdRadarBLE.ConnectionState = .idle
+    private let bsdLogView = UITextView()
+    private var bsdLogLines: [String] = []
+    private let bsdDataView = UITextView()
+    private var lastBsdDataRefresh: TimeInterval = 0
     /// EasyConn：等车机报画布后再启动 CarPlay 的挂起动作（1.0.83 的 pendingCarPlayStart）。
     private var pendingCarPlayStart: (() -> Void)?
     private var carPlayStartDeadline: DispatchWorkItem?
@@ -1211,29 +1216,40 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
             self.adoptCfMotoCanvas(canvas)
         }
         // BSD 盲区雷达：BLE 预警 + 姿态 → 顶部叠加图 → 春风 EasyConn 视频源（编码前合成）。
+        // 数据窗口与日志只进独立页面（bsdRadarPage），这里负责画面合成与状态刷新。
         bsdRadar.onWarning = { [weak self] warning in
             guard let self else { return }
             self.latestBsdWarning = warning
             guard self.bsdRadarConnected else { return }
             self.receiver.setBsdRadarOverlay(self.bsdOverlay.render(warning, self.latestBsdAttitude))
+            self.updateBsdDataView()
         }
         bsdRadar.onAttitude = { [weak self] attitude in
             guard let self else { return }
             self.latestBsdAttitude = attitude
             guard self.bsdRadarConnected else { return }
             self.receiver.setBsdRadarOverlay(self.bsdOverlay.render(self.latestBsdWarning, attitude))
+            self.updateBsdDataView()
         }
-        bsdRadar.onState = { [weak self] state in self?.log("BSD雷达：" + state) }
+        bsdRadar.onState = { [weak self] state in
+            self?.appendBsdLogLine("状态：" + state)
+        }
+        bsdRadar.onData = { [weak self] line in
+            self?.appendBsdLogLine("收 " + line)
+        }
         bsdRadar.onConnection = { [weak self] state in
             guard let self else { return }
+            self.bsdConnectionState = state
             self.bsdRadarConnected = (state == .connected)
-            self.easyConnPanel.setBsdState(state)
+            self.appendBsdLogLine(self.bsdRadarStatusDetail())
             if !self.bsdRadarConnected {
                 self.bsdOverlay.clear()
                 self.receiver.setBsdRadarOverlay(nil)
             }
+            self.reloadVisibleSettings()
         }
-        bsdRadar.start()
+        // 总开关持久化：上次开启过，这次启动就自动扫描（对齐蓝牙遥控）。
+        if BsdRadarBLE.isEnabled { bsdRadar.start() }
         startLiveInfoTimer()
         // 车把按键日志视图（只读，可复制）。
         handlebarLogView.isEditable = false
@@ -1251,6 +1267,22 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
         remoteKeypadLogView.layer.cornerRadius = 8
         remoteKeypadLogView.textContainerInset = UIEdgeInsets(top: 8, left: 6, bottom: 8, right: 6)
         remoteKeypadLogView.heightAnchor.constraint(equalToConstant: 220).isActive = true
+        // BSD 盲区雷达日志视图（只读，可复制）。
+        bsdLogView.isEditable = false
+        bsdLogView.isSelectable = true
+        bsdLogView.font = .monospacedSystemFont(ofSize: 11, weight: .regular)
+        bsdLogView.backgroundColor = .secondarySystemBackground
+        bsdLogView.layer.cornerRadius = 8
+        bsdLogView.textContainerInset = UIEdgeInsets(top: 8, left: 6, bottom: 8, right: 6)
+        bsdLogView.heightAnchor.constraint(equalToConstant: 220).isActive = true
+        // BSD 盲区雷达数据窗口（只读：灯 / 距离 / 加速度 / 倾角）。
+        bsdDataView.isEditable = false
+        bsdDataView.isSelectable = true
+        bsdDataView.isScrollEnabled = false
+        bsdDataView.font = .monospacedSystemFont(ofSize: 12, weight: .regular)
+        bsdDataView.backgroundColor = .secondarySystemBackground
+        bsdDataView.layer.cornerRadius = 8
+        bsdDataView.textContainerInset = UIEdgeInsets(top: 8, left: 6, bottom: 8, right: 6)
         // 蓝牙遥控：收到键码 → 记日志 → 按映射发给 receiver；连接状态/设备列表刷新设置页。
         remoteKeypad.onKey = { [weak self] code in
             guard let self else { return }
@@ -3371,6 +3403,127 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
         }
     }
 
+    // MARK: - BSD 盲区雷达
+
+    private func bsdRadarStatusDetail() -> String {
+        guard BsdRadarBLE.isEnabled else { return CWL("已关闭") }
+        switch bsdConnectionState {
+        case .idle: return CWL("已开启 · 未连接")
+        case .scanning: return CWL("扫描中…")
+        case .connecting: return CWL("连接中…")
+        case .connected: return CWL("已连接")
+        case .failed: return CWL("连接失败 · 自动重试中…")
+        }
+    }
+
+    private func bsdRadarPage() -> SettingsPageController {
+        bsdLogView.text = bsdLogLines.joined(separator: "\n")
+        bsdDataView.text = bsdDataSnapshot()
+        return page(CWL("BSD 盲区雷达")) { [unowned self] in
+            [
+                self.bsdRadarToggleSection(),
+                self.bsdRadarDataSection(),
+                self.bsdRadarLogSection(),
+            ]
+        }
+    }
+
+    private func bsdRadarToggleSection() -> SettingsSection {
+        let toggle = UISwitch()
+        toggle.isOn = BsdRadarBLE.isEnabled
+        toggle.addAction(UIAction { [weak self] _ in
+            guard let self else { return }
+            if toggle.isOn { self.bsdRadar.start() } else { self.bsdRadar.stop() }
+            self.reloadVisibleSettings()
+        }, for: .valueChanged)
+
+        var rows: [SettingsRow] = [
+            .control(CWL("启用车把雷达"), icon: ("dot.radiowaves.left.and.right", .systemGreen), toggle),
+            .info(CWL("连接状态"), bsdRadarStatusDetail()),
+        ]
+        if bsdConnectionState == .connected {
+            rows.append(.action(CWL("断开"), icon: ("xmark.circle", .systemRed), destructive: true,
+                                detail: { CWL("断开后关闭扫描") }) { [weak self] in
+                self?.bsdRadar.stop()
+                self?.reloadVisibleSettings()
+            })
+        } else if bsdConnectionState == .idle, BsdRadarBLE.isEnabled {
+            rows.append(.action(CWL("开始扫描"), icon: ("magnifyingglass", .systemBlue)) { [weak self] in
+                self?.bsdRadar.start()
+                self?.reloadVisibleSettings()
+            })
+        }
+        return SettingsSection(CWL("开关与连接"),
+            footer: CWL("开启后自动扫描 BSD- 开头的蓝牙设备并连接第一个；意外断开每 2 秒自动重连。连接成功后，盲区预警色条会合成进 CarPlay 画面。"), rows)
+    }
+
+    private func bsdRadarDataSection() -> SettingsSection {
+        SettingsSection(CWL("实时数据"), footer: CWL("由 BSD 蓝牙上报：灯位与距离来自状态/轨迹包，加速度与倾角来自姿态包（20Hz）。"), [
+            .view(bsdDataView),
+        ])
+    }
+
+    private func bsdRadarLogSection() -> SettingsSection {
+        SettingsSection(footer: CWL("BSD 蓝牙连接过程与收到的原始数据，排查用。"), [
+            .view(bsdLogView),
+            .action(CWL("复制记录"), icon: ("doc.on.doc", .systemBlue)) { [weak self] in
+                UIPasteboard.general.string = self?.bsdLogView.text
+            },
+            .action(CWL("清空"), icon: ("trash", .systemGray), destructive: true) { [weak self] in
+                self?.bsdLogLines.removeAll()
+                self?.bsdLogView.text = ""
+            }
+        ])
+    }
+
+    private func appendBsdLogLine(_ line: String) {
+        let formatter = DateFormatter()
+        formatter.dateFormat = "HH:mm:ss.SSS"
+        let stamp = formatter.string(from: Date())
+        bsdLogLines.append("\(stamp)  \(line)")
+        if bsdLogLines.count > 200 { bsdLogLines.removeFirst(bsdLogLines.count - 200) }
+        if bsdLogView.window != nil {
+            bsdLogView.text = bsdLogLines.joined(separator: "\n")
+            if !bsdLogView.text.isEmpty {
+                bsdLogView.scrollRangeToVisible(NSRange(location: bsdLogView.text.utf16.count - 1, length: 1))
+            }
+        }
+    }
+
+    /// 姿态 20Hz + 预警低频都会打这里；数据窗口只在页面可见且每 0.2 秒最多刷一次，避免拖慢主线程。
+    private func updateBsdDataView() {
+        guard bsdDataView.window != nil else { return }
+        let now = Date().timeIntervalSinceReferenceDate
+        guard now - lastBsdDataRefresh >= 0.2 else { return }
+        lastBsdDataRefresh = now
+        let body = bsdDataSnapshot()
+        guard bsdDataView.text != body else { return }
+        bsdDataView.text = body
+    }
+
+    private func bsdDataSnapshot() -> String {
+        let w = latestBsdWarning
+        let a = latestBsdAttitude
+        func on(_ flag: Bool) -> String { flag ? CWL("亮") : CWL("灭") }
+        func distance(_ value: Int?) -> String { value.map { "\($0)m" } ?? "—" }
+        let levelName: String
+        switch w.level {
+        case 1: levelName = CWL("远")
+        case 2: levelName = CWL("中")
+        case 3: levelName = CWL("近")
+        default: levelName = CWL("无")
+        }
+        return [
+            "雷达：" + (w.radarOnline ? CWL("在线") : CWL("离线")),
+            "左灯 \(on(w.left)) · 尾灯 \(on(w.tail)) · 右灯 \(on(w.right))",
+            "距离：左 \(distance(w.leftDistance)) · 后 \(distance(w.tailDistance)) · 右 \(distance(w.rightDistance))",
+            "危险等级：\(levelName)",
+            String(format: "倾角：roll %+.1f° · pitch %+.1f°", a.rollDeg, a.pitchDeg),
+            String(format: "加速度：ax %+.2fg · ay %+.2fg · az %+.2fg", a.axG, a.ayG, a.azG),
+            String(format: "角速度：gx %+.1f°/s · gy %+.1f°/s · gz %+.1f°/s", a.gxDps, a.gyDps, a.gzDps),
+        ].joined(separator: "\n")
+    }
+
     @objc private func handlebarDoubleWindowChanged() {
         let raw = handlebarDoubleWindowField.text?.replacingOccurrences(of: ",", with: ".") ?? ""
         if let ms = Double(raw.trimmingCharacters(in: .whitespaces)), ms >= 100, ms <= 3000 {
@@ -4808,6 +4961,10 @@ extension ReceiverViewController {
             easyConnPanel.remoteKeypadRow = .page(CWL("蓝牙遥控"), icon: ("gamecontroller", .systemIndigo),
                   detail: { [weak self] in self?.remoteKeypadStatusDetail() }) { [weak self] in
                 self?.remoteKeypadPage() ?? UIViewController()
+            }
+            easyConnPanel.bsdRow = .page(CWL("BSD 盲区雷达"), icon: ("dot.radiowaves.left.and.right", .systemGreen),
+                  detail: { [weak self] in self?.bsdRadarStatusDetail() }) { [weak self] in
+                self?.bsdRadarPage() ?? UIViewController()
             }
             return easyConnPanel.sections()
         case .ninebot, .ninebotSeven, .ninebot43:

@@ -70,26 +70,26 @@ enum CfMotoTuning {
     /// Bitrate used for those pads, as a share of the configured one.
     static var staticPadBitrate: Int {
         let main = bitrateMbps * 1_000_000
-        // A quarter of the main rate, clamped to 400 kbit/s and the user-tunable ceiling. The old
-        // fixed 800 kbit/s ceiling made a lone keyframe small; raise it only if a still picture
-        // looks too soft, and watch that the bigger pad still passes the minimum-saving gate.
-        return max(400_000, min(Int(staticPadMaxMbps * 1_000_000), Int(main * 0.25)))
+        // 35% of the main rate, clamped to 400 kbit/s and the user-tunable ceiling. Follow the
+        // main rate so a high-quality session (e.g. 8 Mbit/s) gets a pad that is still readable,
+        // instead of pinning every session to one small ceiling.
+        return max(400_000, min(Int(staticPadMaxMbps * 1_000_000), Int(main * 0.35)))
     }
 
     static var staticPadMbps: Double { Double(staticPadBitrate) / 1_000_000 }
 
-    /// Ceiling for the pad bitrate, in Mbit/s. The pad is a quarter of the main rate but never
-    /// above this. Raising it sharpens a still picture; the cost is a bigger pad that the
-    /// minimum-saving gate may reject. 0.4 ... 1.6.
+    /// Ceiling for the pad bitrate, in Mbit/s. The pad is 35% of the main rate but never above
+    /// this. Raising it sharpens a still picture; the cost is a bigger pad that the minimum-saving
+    /// gate may reject. 0.4 ... 4.0.
     static var staticPadMaxMbps: Double {
-        get { clamp(double(for: .staticPadMax, fallback: 0.8), 0.4, 1.6) }
-        set { defaults.set(clamp(newValue, 0.4, 1.6), forKey: Key.staticPadMax) }
+        get { clamp(double(for: .staticPadMax, fallback: 2.0), 0.4, 4.0) }
+        set { defaults.set(clamp(newValue, 0.4, 4.0), forKey: Key.staticPadMax) }
     }
 
     /// Compression-quality bias for the pad encoder (0 = smallest/softest, 1 = best). Lower keeps
     /// the pad cheap; higher sharpens the still picture but grows the pad. 0.05 ... 0.5.
     static var staticPadQuality: Double {
-        get { clamp(double(for: .staticPadQuality, fallback: 0.15), 0.05, 0.5) }
+        get { clamp(double(for: .staticPadQuality, fallback: 0.35), 0.05, 0.5) }
         set { defaults.set(clamp(newValue, 0.05, 0.5), forKey: Key.staticPadQuality) }
     }
 
@@ -100,8 +100,18 @@ enum CfMotoTuning {
     /// away, after which the normal keyframe was encoded a second time - a visible stutter. Make
     /// it a knob so each dash's content can pick its own trade-off.
     static var staticPadMinSavingPct: Int {
-        get { Int(clamp(Double(int(for: .staticPadMinSaving, fallback: 30)), 0, 60)) }
+        get { Int(clamp(Double(int(for: .staticPadMinSaving, fallback: 10)), 0, 60)) }
         set { defaults.set(Int(clamp(Double(newValue), 0, 60)), forKey: Key.staticPadMinSaving) }
+    }
+
+    /// 静止画面改发 skip P 帧（对标春风 6.2 的 GOP 推流），而不是低码率补帧 IDR。
+    ///
+    /// 默认关：每帧 IDR 最鲁棒（不怕车机丢帧/中途接入）。打开后静止时持续编 P 帧，车机
+    /// 保持上一个全质量 IDR 的画面，静止码率可压到几百 kbps 且画质不糊，但需要车机解码器
+    /// 支持 P 帧；若车机花屏/卡住，关掉即可回退到补帧。
+    static var staticPFrame: Bool {
+        get { defaults.object(forKey: Key.staticPFrame) as? Bool ?? false }
+        set { defaults.set(newValue, forKey: Key.staticPFrame) }
     }
 
     /// Off by default: Main profile (auto level) for leaner compression; on pins Baseline 3.1.
@@ -145,22 +155,23 @@ enum CfMotoTuning {
         let extras = canvasOverrideSize.map { " · 固定画布 \($0.width)×\($0.height)" } ?? ""
         let pad = staticPadEnabled ? String(format: " · 静止补帧 %.1f Mbps · 上限 %.1f · q %.2f · 门槛 %d%%", staticPadMbps, staticPadMaxMbps, staticPadQuality, staticPadMinSavingPct) : ""
         let intra = allIntra ? " · 全关键帧" : ""
+        let pFrame = staticPFrame ? " · 静止发 P 帧" : ""
         let stop = connectTimeoutMinutes > 0 ? " · 连不上停 \(connectTimeoutMinutes) 分钟" : " · 连不上不自动停"
         let scale = contentScale < 0.999 ? String(format: " · 内容缩放 %.0f%%", contentScale * 100) : ""
         return String(format: "%.1f Mbps · %d fps · 关键帧 %.1f 秒 · %@ · 等待画布 %.0f 秒",
                       bitrateMbps, frameRate, keyframeSeconds,
                       forceBaseline ? "Baseline 3.1" : "Main profile",
-                      canvasWaitSeconds) + extras + pad + intra + stop + scale
+                      canvasWaitSeconds) + extras + pad + intra + pFrame + stop + scale
     }
 
     /// Every option on one line, for the log.
     static var fullSummary: String {
         let canvas = canvasOverrideSize.map { "\($0.width)×\($0.height)" } ?? "跟随车机"
         let pad = staticPadEnabled ? String(format: "开（%.1f Mbps · 上限 %.1f Mbps · q %.2f · 门槛 %d%%）", staticPadMbps, staticPadMaxMbps, staticPadQuality, staticPadMinSavingPct) : "关"
-        return String(format: "码率 %.1f Mbps · 帧率 %d · 关键帧 %.1f 秒 · 等待画布 %.0f 秒 · 固定画布 %@ · Baseline %@ · 静止补帧 %@ · 缓存 %d 帧 · 等关键帧 %.1f 秒 · 静止判定 %.2f 秒 · 全关键帧 %@ · 连不上停 %@ · 内容缩放 %.0f%%",
+        return String(format: "码率 %.1f Mbps · 帧率 %d · 关键帧 %.1f 秒 · 等待画布 %.0f 秒 · 固定画布 %@ · Baseline %@ · 静止补帧 %@ · 缓存 %d 帧 · 等关键帧 %.1f 秒 · 静止判定 %.2f 秒 · 全关键帧 %@ · 静止发 P 帧 %@ · 连不上停 %@ · 内容缩放 %.0f%%",
                       bitrateMbps, frameRate, keyframeSeconds, canvasWaitSeconds, canvas,
                       forceBaseline ? "开" : "关", pad, bufferDepth, idrWaitSeconds, staticIdleSeconds,
-                      allIntra ? "开" : "关",
+                      allIntra ? "开" : "关", staticPFrame ? "开" : "关",
                       connectTimeoutMinutes > 0 ? "\(connectTimeoutMinutes) 分钟" : "关",
                       contentScale * 100)
     }
@@ -245,6 +256,7 @@ enum CfMotoTuning {
         static let canvasOverride = "cfmotoTuningCanvasOverride"
         static let staticPad = "cfmotoTuningStaticPad"
         static let staticPadMinSaving = "cfmotoTuningStaticPadMinSaving"
+        static let staticPFrame = "cfmotoTuningStaticPFrame"
         static let staticPadMax = "cfmotoTuningStaticPadMax"
         static let staticPadQuality = "cfmotoTuningStaticPadQuality"
         static let bufferDepth = "cfmotoTuningBufferDepth"
@@ -255,7 +267,7 @@ enum CfMotoTuning {
         static let contentScale = "cfmotoTuningContentScale"
         static let all = [bitrate, frameRate, keyframe, baseline, canvasWait, canvasOverride, staticPad,
                           staticPadMinSaving, staticPadMax, staticPadQuality, bufferDepth, idrWait, staticIdle, allIntra,
-                          connectTimeout, contentScale]
+                          connectTimeout, contentScale, staticPFrame]
     }
 
     private enum Field { case bitrate, frameRate, keyframe, canvasWait, idrWait, staticIdle, bufferDepth, staticPadMinSaving, staticPadMax, staticPadQuality, connectTimeout, contentScale }
