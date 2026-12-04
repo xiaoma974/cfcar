@@ -23,7 +23,7 @@ enum CfMotoTuning {
 
     /// 0.6 ... 12 Mbit/s.
     static var bitrateMbps: Double {
-        get { clamp(double(for: .bitrate, fallback: 2.5), 0.6, 12) }
+        get { clamp(double(for: .bitrate, fallback: 5.0), 0.6, 12) }
         set { defaults.set(clamp(newValue, 0.6, 12), forKey: Key.bitrate) }
     }
 

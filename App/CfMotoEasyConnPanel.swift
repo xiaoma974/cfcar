@@ -173,7 +173,7 @@ final class CfMotoEasyConnPanel {
         let connectionRows: [SettingsRow] = linkRows + optionalRows + logRows
 
         let videoParamRows: [SettingsRow] = [
-            .field(CWL("码率（Mbps）"), bitrateField, placeholder: "2.5"),
+            .field(CWL("码率（Mbps）"), bitrateField, placeholder: "5"),
             .field(CWL("帧率上限（10–40）"), fpsField, placeholder: "20"),
             .field(CWL("关键帧间隔（秒）"), keyframeField, placeholder: "1.0"),
             .field(CWL("启动等待画布（秒）"), canvasWaitField, placeholder: "4"),
