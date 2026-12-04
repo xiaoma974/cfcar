@@ -225,7 +225,11 @@ final class HandlebarProbe: @unchecked Sendable {
             guard let self, let old = change.oldValue, let new = change.newValue, old != new else { return }
             // 回声过滤：new 落在目标音量附近，就是自己刚拨回的那次，忽略。
             // 阈值可在设置页「回声阈值」里调，默认 0.5%。
-            if abs(new - Self.targetVolume) < Float(HandlebarMapping.echoThreshold) { return }
+            let echoDistance = abs(new - Self.targetVolume)
+            if echoDistance < Float(HandlebarMapping.echoThreshold) {
+                self.onLog?("[回声] 忽略：音量 \(Int(new * 100))% 距目标 \(Self.targetVolumePercent)% 差 \(String(format: "%.2f", echoDistance * 100))%，阈值 \(String(format: "%.1f", HandlebarMapping.echoThreshold * 100))%")
+                return
+            }
             // 锁屏才生效开关：开时未锁屏就正常调音量；关时不锁屏也当车把按键。
             self.lock.lock(); let locked = self.screenLocked; self.lock.unlock()
             if Self.lockOnly && !locked {
