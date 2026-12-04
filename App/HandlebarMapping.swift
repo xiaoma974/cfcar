@@ -145,7 +145,7 @@ enum HandlebarMapping {
     static var doubleTapWindow: TimeInterval {
         get {
             let stored = UserDefaults.standard.double(forKey: timingKey)
-            return stored > 0 ? stored : 0.20
+            return stored > 0 ? stored : 0.30
         }
         set { UserDefaults.standard.set(newValue, forKey: timingKey) }
     }
