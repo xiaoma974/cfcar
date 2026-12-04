@@ -72,14 +72,14 @@ final class HandlebarProbe: @unchecked Sendable {
         set { UserDefaults.standard.set(newValue, forKey: "easyConnHandlebarEnabled") }
     }
 
-    /// 目标音量（1–95）。下限 1% 近似静音：音量＋/－都能产生变化被识别；真正的 0%
-    /// 会让下键物理无变化收不到。
+    /// 目标音量（5–95）。下限 5%：音量＋/－都能产生变化被识别。1% 或 0% 时下键
+    /// 音量已贴底无变化，KVO 收不到，阈值再小也救不了。
     static var targetVolumePercent: Int {
         get {
             let v = UserDefaults.standard.integer(forKey: "easyConnHandlebarTargetVolume")
-            return (1 ... 95).contains(v) ? v : 50
+            return (5 ... 95).contains(v) ? v : 50
         }
-        set { UserDefaults.standard.set(min(95, max(1, newValue)), forKey: "easyConnHandlebarTargetVolume") }
+        set { UserDefaults.standard.set(min(95, max(5, newValue)), forKey: "easyConnHandlebarTargetVolume") }
     }
 
     /// 目标音量换算成 0…1。
@@ -224,7 +224,7 @@ final class HandlebarProbe: @unchecked Sendable {
         volumeObservation = session.observe(\.outputVolume, options: [.old, .new]) { [weak self] _, change in
             guard let self, let old = change.oldValue, let new = change.newValue, old != new else { return }
             // 回声过滤：new 落在目标音量附近，就是自己刚拨回的那次，忽略。
-            // 阈值可在设置页「回声阈值」里调，默认 0.5%。
+            // 阈值可在设置页「回声阈值」里调，默认 2%。
             let echoDistance = abs(new - Self.targetVolume)
             if echoDistance < Float(HandlebarMapping.echoThreshold) {
                 self.onLog?("[回声] 忽略：音量 \(Int(new * 100))% 距目标 \(Self.targetVolumePercent)% 差 \(String(format: "%.2f", echoDistance * 100))%，阈值 \(String(format: "%.1f", HandlebarMapping.echoThreshold * 100))%")
@@ -259,7 +259,7 @@ final class HandlebarProbe: @unchecked Sendable {
                 tapHistory[direction] = []
                 let delta = direction > 0 ? 5 : -5
                 let oldValue = HandlebarProbe.targetVolumePercent
-                let newValue = min(95, max(1, oldValue + delta))
+                let newValue = min(95, max(5, oldValue + delta))
                 HandlebarProbe.targetVolumePercent = newValue
                 onLog?("三击 \(direction > 0 ? "▲" : "▼") → 目标音量 \(oldValue)% → \(newValue)%（\(delta > 0 ? "+" : "")\(delta)%）")
                 onTargetVolumeChanged?(newValue)

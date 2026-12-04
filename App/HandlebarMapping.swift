@@ -167,12 +167,11 @@ enum HandlebarMapping {
     }
 
     /// 回声过滤阈值（0~1 比例）：音量变化落在目标值这个范围内就当作自己拨回的回声忽略。
-    /// 默认 0.005（0.5%）。调小更容易识别低音量时的按键（如目标 1% 时下键），
-    /// 但拨回写入误差超过阈值会漏过滤，出现乱跳/死循环就调大。
+    /// 默认 0.02（2%）。调小更容易识别低音量时的按键，调大更稳但低音量按键会收不到。
     static var echoThreshold: Double {
         get {
             let stored = UserDefaults.standard.double(forKey: "handlebarEchoThreshold")
-            return (0.001 ... 0.05).contains(stored) ? stored : 0.005
+            return (0.001 ... 0.05).contains(stored) ? stored : 0.02
         }
         set { UserDefaults.standard.set(min(0.05, max(0.001, newValue)), forKey: "handlebarEchoThreshold") }
     }
