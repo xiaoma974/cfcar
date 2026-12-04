@@ -35,6 +35,8 @@ final class CfMotoEasyConnPanel {
     var remoteKeypadRow: SettingsRow?
     /// BSD 盲区雷达入口行，由宿主（ReceiverViewController）注入，插在「蓝牙遥控」下方。
     var bsdRow: SettingsRow?
+    /// 画面参数入口行，由宿主（ReceiverViewController）注入，插在「测试图案」下方。
+    var videoPageRow: SettingsRow?
 
     private let portField: UITextField = {
         let field = UITextField()
@@ -144,7 +146,7 @@ final class CfMotoEasyConnPanel {
             .action(testPatternTitle, icon: testPatternIcon, detail: { [weak self] in self?.testPatternDetail }) { [weak self] in
                 self?.toggleTestPattern()
             },
-        ]
+        ] + (videoPageRow.map { [$0] } ?? [])
 
         let optionalRows: [SettingsRow] = (handlebarRow.map { [$0] } ?? [])
             + (remoteKeypadRow.map { [$0] } ?? [])
@@ -171,7 +173,16 @@ final class CfMotoEasyConnPanel {
 
         let connectionRows: [SettingsRow] = linkRows + optionalRows + logRows
 
+        return [
+            SettingsSection("春风 EasyConn（MotoPlay）", connectionRows),
+        ]
+    }
+
+    /// 画面参数二级页面：从首页移入，避免首页过长。
+    func videoSections() -> [SettingsSection] {
+        refreshFields()
         let staticPadRows: [SettingsRow] = staticPadSwitch.isOn ? [
+            .field(CWL("静止判定（秒）"), staticIdleField, placeholder: "0.35"),
             .field(CWL("补帧码率上限（Mbps）"), staticPadMaxField, placeholder: "2.0"),
             .field(CWL("补帧画质（0.05–0.5）"), staticPadQualityField, placeholder: "0.35"),
             .field(CWL("补帧最小节省（%）"), staticPadSavingField, placeholder: "10"),
@@ -181,8 +192,7 @@ final class CfMotoEasyConnPanel {
             .field(CWL("码率（Mbps）"), bitrateField, placeholder: "5"),
             .field(CWL("帧率上限（10–40）"), fpsField, placeholder: "20"),
             .field(CWL("关键帧间隔（秒）"), keyframeField, placeholder: "1.0"),
-            .control(CWL("静止画面发 P 帧（实验）"), pFrameSwitch),
-            .field(CWL("静止判定（秒）"), staticIdleField, placeholder: "0.35"),
+            .control(CWL("静止画面发 P 帧（省流量）"), pFrameSwitch),
             .control(CWL("静止画面用轻量补帧"), staticPadSwitch),
         ] + staticPadRows + [
             .field(CWL("启动等待画布（秒）"), canvasWaitField, placeholder: "4"),
@@ -203,8 +213,8 @@ final class CfMotoEasyConnPanel {
             .note(CWL("帧率：每秒显示多少张画面。20 就很流畅，调高更费流量还没什么用。")),
             .note(CWL("关键帧间隔：每隔几秒传一张完整画面当「基准」。数字越小，断线后恢复越快，但越费流量。不动它就行。")),
             .note(CWL("静止发 P 帧：画面不动时也能大幅省流量（比补帧更省、还不糊）。车机显示正常就保持打开；花屏或卡住再关掉。")),
-            .note(CWL("静止判定：画面几秒不动就算「静止」（只有开补帧时才用得上）。")),
             .note(CWL("静止补帧：备用的省流开关（上面 P 帧关掉时才生效）：画面不动时传一张稍糊的小图来省流量。")),
+            .note(CWL("静止判定：画面几秒不动就算「静止」（只有开补帧时才用得上）。")),
             .note(CWL("补帧码率上限：补帧小图最多用多少清晰度。调高静止更清楚，但更费流量。")),
             .note(CWL("补帧画质：补帧小图的清晰度。越大越清楚，也越费流量。")),
             .note(CWL("补帧最小节省：补帧小图得省下多少流量才值得用。默认 10 就行，不用动。")),
@@ -219,13 +229,6 @@ final class CfMotoEasyConnPanel {
         let videoRows: [SettingsRow] = videoParamRows + videoHelpRows
 
         return [
-            SettingsSection("春风 EasyConn（MotoPlay）",
-                footer: "iPhone 先加入车机热点（如 CFMOTO-5962fb），车机进入投屏待连界面后再启动 CarPlay。"
-                      + "地址留空表示使用本机当前 Wi-Fi 网关。CarPlay 会按车机要求的画布 1:1 渲染（150SCF 为 1024×512），"
-                      + "所以上面「画面 › 尺寸/分辨率/宽高比」在本模式下不生效，也不会有黑边。"
-                      + "「端口测试」在车机应答后会顺便问出它的分辨率，直接显示在按钮上。"
-                      + "声音走 iPhone 或蓝牙，触控暂不支持。",
-                connectionRows),
             SettingsSection(CWL("画面参数（手动覆盖）"), videoRows),
         ]
     }

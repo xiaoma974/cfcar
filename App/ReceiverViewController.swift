@@ -3128,6 +3128,12 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
 
     // MARK: - 车把按键音量控制（1.0.83 原样）
 
+    private func easyConnVideoPage() -> SettingsPageController {
+        page(CWL("画面参数")) { [unowned self] in
+            self.easyConnPanel.videoSections()
+        }
+    }
+
     private func easyConnHandlebarPage() -> SettingsPageController {
         // 进入页面时把已累积的日志刷到只读视图：启动即自动运行时，日志是在视图
         // 还没挂到窗口前产生的，不主动刷一次，首次打开会一直空着。
@@ -4953,6 +4959,10 @@ extension ReceiverViewController {
             easyConnPanel.presenter = { [weak self] in self?.settingsNavigation?.topViewController }
             easyConnPanel.onChange = { [weak self] in
                 (self?.settingsNavigation?.topViewController as? SettingsPageController)?.reload()
+            }
+            easyConnPanel.videoPageRow = .page(CWL("画面参数"), icon: ("slider.horizontal.3", .systemBlue),
+                  detail: { String(format: "码率 %.1f Mbps · 帧率 %d", CfMotoTuning.bitrateMbps, CfMotoTuning.frameRate) }) { [weak self] in
+                self?.easyConnVideoPage() ?? UIViewController()
             }
             easyConnPanel.handlebarRow = .page(CWL("车把按键"), icon: ("dot.radiowaves.left.and.right", .systemIndigo),
                   detail: { [weak self] in self?.handlebarProbe.isRunning == true ? CWL("已开启") : CWL("已关闭") }) { [weak self] in
