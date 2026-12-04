@@ -48,6 +48,7 @@ final class CfMotoEasyConnPanel {
         field.textAlignment = .right
         field.placeholder = "10930"
         field.returnKeyType = .done
+        field.inputAccessoryView = CfMotoEasyConnPanel.keyboardToolbar(for: field)
         return field
     }()
 
@@ -545,16 +546,19 @@ final class CfMotoEasyConnPanel {
         if let value = number(canvasWaitField) { CfMotoTuning.canvasWaitSeconds = value }
         let canvasW = (canvasWidthField.text ?? "").trimmingCharacters(in: .whitespaces)
         let canvasH = (canvasHeightField.text ?? "").trimmingCharacters(in: .whitespaces)
-        if canvasW.isEmpty != canvasH.isEmpty {
-            output?.log(CWL("固定画布需宽高都填（或都留空），本次不保存"))
-        } else if canvasW.isEmpty {
+        if canvasW.isEmpty || canvasH.isEmpty {
+            // 只要有一个留空，就当「跟随车机」—— 避免删一个字段时被「不保存」拦下而删不掉。
+            if CfMotoTuning.canvasOverride != nil {
+                output?.log(CWL("固定画布已清空，跟随车机"))
+            }
             CfMotoTuning.canvasOverride = ""
         } else {
             let rawCanvas = "\(canvasW)*\(canvasH)"
             if CfMotoTuning.parsedCanvas(rawCanvas) == nil {
-                output?.log(CWL("固定画布无效（需宽高都 ≥160），已忽略：") + rawCanvas)
+                output?.log(CWL("固定画布无效（需宽高都 ≥160），未保存：") + rawCanvas)
+            } else {
+                CfMotoTuning.canvasOverride = rawCanvas
             }
-            CfMotoTuning.canvasOverride = rawCanvas
         }
         CfMotoTuning.forceBaseline = baselineSwitch.isOn
         CfMotoTuning.staticPadEnabled = staticPadSwitch.isOn
@@ -641,6 +645,18 @@ final class CfMotoEasyConnPanel {
         field.autocorrectionType = .no
         field.autocapitalizationType = .none
         field.returnKeyType = .done
+        field.inputAccessoryView = keyboardToolbar(for: field)
         return field
+    }
+
+    /// numberPad/decimalPad 没有「完成」键，加一个键盘工具栏：点完成就收起键盘并触发保存。
+    private static func keyboardToolbar(for field: UITextField) -> UIToolbar {
+        let toolbar = UIToolbar()
+        toolbar.sizeToFit()
+        let flexible = UIBarButtonItem(barButtonSystemItem: .flexibleSpace, target: nil, action: nil)
+        let done = UIBarButtonItem(title: CWL("完成"), style: .done, target: field,
+                                   action: #selector(UIResponder.resignFirstResponder))
+        toolbar.items = [flexible, done]
+        return toolbar
     }
 }
