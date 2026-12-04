@@ -59,6 +59,7 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
     private var handlebarLines: [String] = []
     private let handlebarDoubleWindowField = UITextField()
     private let handlebarTripleTapWindowField = UITextField()
+    private let handlebarEchoThresholdField = UITextField()
     private let handlebarTargetVolumeSlider = UISlider()
     private let handlebarTargetVolumeLabel = UILabel()
     private let remoteKeypad = RemoteKeypadBLE()
@@ -1327,11 +1328,19 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
             }
         }
         handlebarProbe.onControl = { [weak self] control in self?.receiver.press(control) }
+        handlebarProbe.onTargetVolumeChanged = { [weak self] value in
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.handlebarTargetVolumeSlider.value = Float(value)
+                self.handlebarTargetVolumeLabel.text = CWL("目标音量：") + "\(value)%"
+            }
+        }
         // 总开关持久化：上次开启过，这次启动就自动生效。
         if HandlebarProbe.isEnabled { handlebarProbe.start() }
         // 双击延迟输入框 + 目标音量进度条（控件事件只注册一次）。
         handlebarDoubleWindowField.addTarget(self, action: #selector(handlebarDoubleWindowChanged), for: .editingDidEnd)
         handlebarTripleTapWindowField.addTarget(self, action: #selector(handlebarTripleTapWindowChanged), for: .editingDidEnd)
+        handlebarEchoThresholdField.addTarget(self, action: #selector(handlebarEchoThresholdChanged), for: .editingDidEnd)
         handlebarTargetVolumeSlider.addTarget(self, action: #selector(handlebarTargetVolumeChanged), for: .valueChanged)
         handlebarTargetVolumeSlider.addTarget(self, action: #selector(handlebarTargetVolumeSaved), for: [.touchUpInside, .touchUpOutside])
         receiver.onEylinkState = { [weak self] message in
@@ -3184,7 +3193,7 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
 
         let slider = handlebarTargetVolumeSlider
         slider.minimumValue = 1
-        slider.maximumValue = 99
+        slider.maximumValue = 95
         slider.value = Float(HandlebarProbe.targetVolumePercent)
         handlebarTargetVolumeLabel.text = CWL("目标音量：") + "\(HandlebarProbe.targetVolumePercent)%"
         handlebarTargetVolumeLabel.font = .preferredFont(forTextStyle: .footnote)
@@ -3197,12 +3206,17 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
             VolumeRestore.selected = restoreModes[restoreMenu.selectedSegmentIndex]
         }, for: .valueChanged)
 
+        handlebarEchoThresholdField.keyboardType = .decimalPad
+        handlebarEchoThresholdField.textAlignment = .right
+        handlebarEchoThresholdField.text = String(format: "%.1f", HandlebarMapping.echoThreshold * 100)
+        handlebarEchoThresholdField.placeholder = "0.5"
+
         let carplayHint = UILabel()
         carplayHint.numberOfLines = 0
         let prerequisiteTitle = CWL("使用前提，手机播放音乐后连接车机，按键后可以控制音乐的音量（必须）")
         let safetyTitle = CWL("为了安全请勿骑行中操作!!!")
         let raceBikeNote = CWL("手机连接车机 车机连接耳机的车型 理论上不可用(春风仿赛)")
-        let hintBody = CWL("⚠️ 实验性功能，使用前请先预设目标音量。\n测试环境IOS27.0.1 春风150scf\n• CarPlay 启动后，音量键映射为功能键：\n• 每次按键后音量拨回固定值（当无法拨回时，自动切换拨回方式）\n• 目标音量范围 1%～99%：避开最高/最低，否则音量键顶到边界会收不到\n• 默认「锁屏才生效」，勾选后只在锁屏后映射功能键\n• 双击间隔默认 300ms，可在「双击延迟」调整\n延迟太小，双击无法触发。延迟太大，两次正常单击会变成双击\n• CarPlay 未启动时，音量键仍是普通音量调节\n----抖音:150SCF小马")
+        let hintBody = CWL("⚠️ 实验性功能，使用前请先预设目标音量。\n测试环境IOS27.0.1 春风150scf\n• CarPlay 启动后，音量键映射为功能键：\n• 每次按键后音量拨回固定值（当无法拨回时，自动切换拨回方式）\n• 目标音量范围 1%～95%：1% 近似静音，太低或太高可能收不到按键\n• 默认「锁屏才生效」，勾选后只在锁屏后映射功能键\n• 双击间隔默认 300ms，可在「双击延迟」调整\n延迟太小，双击无法触发。延迟太大，两次正常单击会变成双击\n• CarPlay 未启动时，音量键仍是普通音量调节\n----抖音:150SCF小马")
         let full = safetyTitle + "\n" + raceBikeNote + "\n" + prerequisiteTitle + "\n" + hintBody
         let ns = full as NSString
         let attributed = NSMutableAttributedString(string: full, attributes: [
@@ -3218,11 +3232,12 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
         carplayHint.attributedText = attributed
 
         return SettingsSection(CWL("开关与目标音量"),
-            footer: CWL("开启后保存状态，App 下次启动自动生效。每次手势判定后，音量拨回一次下面的目标值。「锁屏才生效」关闭时，不锁屏也会把音量键当车把按键。"), [
+            footer: CWL("开启后保存状态，App 下次启动自动生效。每次手势判定后，音量拨回一次下面的目标值。「锁屏才生效」关闭时，不锁屏也会把音量键当车把按键。回声阈值：音量变化落在目标值该范围内就当回声忽略，越小越灵敏（低音量按键也能识别），但拨回误差可能漏过滤导致乱跳/死循环。"), [
                 .control(CWL("启用车把按键控制"), icon: ("hand.tap", .systemGreen), toggle),
                 .control(CWL("锁屏才生效"), icon: ("lock.fill", .systemPurple), lockOnly),
                 .control(CWL("目标音量"), icon: ("speaker.wave.2.fill", .systemOrange), slider),
                 .control(CWL("拨回方式"), icon: ("arrow.uturn.backward", .systemBlue), restoreMenu),
+                .field(CWL("回声阈值（%）"), handlebarEchoThresholdField, placeholder: "0.5"),
                 .note(handlebarTargetVolumeLabel),
                 .view(carplayHint)
             ])
@@ -3590,13 +3605,21 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
         handlebarTripleTapWindowField.text = String(format: "%.0f", HandlebarMapping.tripleTapWindow * 1000)
     }
 
+    @objc private func handlebarEchoThresholdChanged() {
+        let raw = handlebarEchoThresholdField.text?.replacingOccurrences(of: ",", with: ".") ?? ""
+        if let pct = Double(raw.trimmingCharacters(in: .whitespaces)), pct >= 0.1, pct <= 5.0 {
+            HandlebarMapping.echoThreshold = pct / 100
+        }
+        handlebarEchoThresholdField.text = String(format: "%.1f", HandlebarMapping.echoThreshold * 100)
+    }
+
     @objc private func handlebarTargetVolumeChanged() {
         let stepped = Int(handlebarTargetVolumeSlider.value.rounded())
         handlebarTargetVolumeLabel.text = CWL("目标音量：") + "\(stepped)%"
     }
 
     @objc private func handlebarTargetVolumeSaved() {
-        let stepped = min(99, max(1, Int(handlebarTargetVolumeSlider.value.rounded())))
+        let stepped = min(95, max(1, Int(handlebarTargetVolumeSlider.value.rounded())))
         handlebarTargetVolumeSlider.value = Float(stepped)
         HandlebarProbe.targetVolumePercent = stepped
         handlebarTargetVolumeLabel.text = CWL("目标音量：") + "\(stepped)%（已保存）"

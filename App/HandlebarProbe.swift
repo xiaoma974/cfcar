@@ -61,6 +61,8 @@ final class HandlebarProbe: @unchecked Sendable {
     var onLog: ((String) -> Void)?
     /// 识别出手势后，把对应的 CarPlay 控制交给 App（主线程）。
     var onControl: ((CarPlayControl) -> Void)?
+    /// 目标音量变化（三击调音量）后回调，供设置页同步滑杆与提示（主线程）。
+    var onTargetVolumeChanged: ((Int) -> Void)?
 
     // MARK: 设置（持久化，长期生效）
 
@@ -70,14 +72,14 @@ final class HandlebarProbe: @unchecked Sendable {
         set { UserDefaults.standard.set(newValue, forKey: "easyConnHandlebarEnabled") }
     }
 
-    /// 目标音量（1–99）。每次按键后把系统音量拨回这个值；避开 0/100 边界，
-    /// 否则音量键顶到最高/最低后不再变化，收不到下一次按键。
+    /// 目标音量（1–95）。下限 1% 近似静音：音量＋/－都能产生变化被识别；真正的 0%
+    /// 会让下键物理无变化收不到。
     static var targetVolumePercent: Int {
         get {
             let v = UserDefaults.standard.integer(forKey: "easyConnHandlebarTargetVolume")
-            return (1 ... 99).contains(v) ? v : 50
+            return (1 ... 95).contains(v) ? v : 50
         }
-        set { UserDefaults.standard.set(min(99, max(1, newValue)), forKey: "easyConnHandlebarTargetVolume") }
+        set { UserDefaults.standard.set(min(95, max(1, newValue)), forKey: "easyConnHandlebarTargetVolume") }
     }
 
     /// 目标音量换算成 0…1。
@@ -221,8 +223,9 @@ final class HandlebarProbe: @unchecked Sendable {
         record("起始音量", String(format: "%.0f%%", session.outputVolume * 100))
         volumeObservation = session.observe(\.outputVolume, options: [.old, .new]) { [weak self] _, change in
             guard let self, let old = change.oldValue, let new = change.newValue, old != new else { return }
-            // 回声过滤：new 落在目标音量附近（半格内），就是自己刚拨回的那次，忽略。
-            if abs(new - Self.targetVolume) < 0.032 { return }
+            // 回声过滤：new 落在目标音量附近，就是自己刚拨回的那次，忽略。
+            // 阈值可在设置页「回声阈值」里调，默认 0.5%。
+            if abs(new - Self.targetVolume) < Float(HandlebarMapping.echoThreshold) { return }
             // 锁屏才生效开关：开时未锁屏就正常调音量；关时不锁屏也当车把按键。
             self.lock.lock(); let locked = self.screenLocked; self.lock.unlock()
             if Self.lockOnly && !locked {
@@ -252,9 +255,10 @@ final class HandlebarProbe: @unchecked Sendable {
                 tapHistory[direction] = []
                 let delta = direction > 0 ? 5 : -5
                 let oldValue = HandlebarProbe.targetVolumePercent
-                let newValue = min(99, max(1, oldValue + delta))
+                let newValue = min(95, max(1, oldValue + delta))
                 HandlebarProbe.targetVolumePercent = newValue
                 onLog?("三击 \(direction > 0 ? "▲" : "▼") → 目标音量 \(oldValue)% → \(newValue)%（\(delta > 0 ? "+" : "")\(delta)%）")
+                onTargetVolumeChanged?(newValue)
                 restoreToTargetVolume()
                 cancelPendingSingle(direction)
                 lastArrow[direction] = nil
