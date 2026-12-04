@@ -130,6 +130,80 @@ final class CfMotoEasyConnPanel {
         refreshInfoBox()
         refreshLogView()
         startLogTimer()
+        let connectionRows: [SettingsRow] = [
+            addressRow,
+            .field(CWL("EasyConn 端口"), portField, placeholder: "10930"),
+            .field(CWL("连不上自动停止（分钟，0 关）"), connectTimeoutField, placeholder: "5"),
+            .note(CWL("从启动开始计时：车机一直没连上（或掉线后一直没恢复）超过这个时间，就自动停止 CarPlay。只对春风 EasyConn 生效。")),
+            .action(scanTitle, icon: scanIcon, detail: { [weak self] in self?.scanText }) { [weak self] in
+                self?.runScan()
+            },
+            .action(CWL("端口测试（探测车机）"), icon: ("antenna.radiowaves.left.and.right", .systemGreen),
+                    detail: { [weak self] in self?.probeText }) { [weak self] in
+                self?.runProbe()
+            },
+            .action(testPatternTitle, icon: testPatternIcon, detail: { [weak self] in self?.testPatternDetail }) { [weak self] in
+                self?.toggleTestPattern()
+            },
+        ] + (handlebarRow.map { [$0] } ?? []) + (remoteKeypadRow.map { [$0] } ?? []) + (bsdRow.map { [$0] } ?? []) + [
+            .view(infoBox),
+            .view(logView),
+            .action(CWL("浏览器打开实时日志"), icon: ("safari", .systemBlue),
+                    detail: { [weak self] in self?.logURLText }) { [weak self] in
+                self?.openLogPage()
+            },
+            .action(CWL("分享日志文件"), icon: ("square.and.arrow.up", .systemBlue)) { [weak self] in
+                self?.shareLog()
+            },
+            .action(CWL("复制日志"), icon: ("doc.on.doc", .systemBlue)) { [weak self] in
+                UIPasteboard.general.string = self?.output?.logDump ?? ""
+            },
+            .action(CWL("清空日志"), icon: ("trash", .systemGray), destructive: true) { [weak self] in
+                self?.output?.store.clear()
+                self?.refreshLogView()
+            },
+        ]
+
+        let videoRows: [SettingsRow] = [
+            .field(CWL("码率（Mbps）"), bitrateField, placeholder: "2.5"),
+            .field(CWL("帧率上限（10–40）"), fpsField, placeholder: "20"),
+            .field(CWL("关键帧间隔（秒）"), keyframeField, placeholder: "1.0"),
+            .field(CWL("启动等待画布（秒）"), canvasWaitField, placeholder: "4"),
+            .field(CWL("固定画布（留空跟随车机）"), canvasField, placeholder: "1024x512"),
+            .control(CWL("强制 Baseline 3.1"), baselineSwitch),
+            .control(CWL("静止画面用轻量补帧"), staticPadSwitch),
+            .control(CWL("静止画面发 P 帧（实验）"), pFrameSwitch),
+            .note(CWL("打开后静止时发 skip P 帧（对标春风 6.2）：车机保持上一张全质量画面，又清晰又省码率。需要车机解码器支持 P 帧；花屏/卡住就关掉。开启时忽略下方补帧参数。")),
+            .field(CWL("缓存深度（帧）"), bufferDepthField, placeholder: "6"),
+            .field(CWL("等关键帧上限（秒）"), idrWaitField, placeholder: "2.0"),
+            .field(CWL("静止判定（秒）"), staticIdleField, placeholder: "0.35"),
+            .field(CWL("补帧最小节省（%）"), staticPadSavingField, placeholder: "10"),
+            .field(CWL("补帧码率上限（Mbps）"), staticPadMaxField, placeholder: "2.0"),
+            .field(CWL("补帧画质（0.05–0.5）"), staticPadQualityField, placeholder: "0.35"),
+            .control(CWL("强制全关键帧"), allIntraSwitch),
+            .control(CWL("内容缩放"), contentScaleSlider),
+            .note(contentScaleLabel),
+            .note("当前：" + CfMotoTuning.summary),
+            .action(CWL("恢复默认参数"), icon: ("arrow.counterclockwise", .systemGray), destructive: true) { [weak self] in
+                self?.restoreDefaults()
+            },
+            .note(CWL("码率：越大越清晰，也越费流量。")),
+            .note(CWL("帧率：每秒张数；车机不能触摸，20 帧足够，越高越糊。")),
+            .note(CWL("关键帧间隔：多久发一张完整图；越短丢帧恢复越快、越费流量。")),
+            .note(CWL("等待画布：开局等车机报分辨率的最长秒数。")),
+            .note(CWL("固定画布：留空跟随车机；填「宽x高」强制指定。")),
+            .note(CWL("Baseline：关 = Main profile（更省码率）；开 = Baseline 3.1（兼容性最好）。")),
+            .note(CWL("静止补帧：画面不动时发小图省流量，代价是静止画面变糊。")),
+            .note(CWL("缓存深度：允许积压的帧数；大 = 顺但延迟，小 = 跟手但易跳帧。")),
+            .note(CWL("等关键帧上限：丢关键帧后最多等几秒才用旧图顶。")),
+            .note(CWL("静止判定：画面多久不动才算静止（只影响静止补帧）。")),
+            .note(CWL("补帧最小节省：轻量包须比正常关键帧小多少（%）才用它；0 = 只要更小就用。")),
+            .note(CWL("补帧码率上限：补帧码率最高到多少；调高静止更清晰，但轻量包更大、可能过不了上面的节省门槛。")),
+            .note(CWL("补帧画质：补帧编码质量，越大越清晰、包越大（与上限/门槛互相制约）。")),
+            .note(CWL("全关键帧：每帧都是完整图，彻底消除撕裂，带宽约翻倍。")),
+            .note(CWL("内容缩放：把 CarPlay 画面等比缩小并居中、四周留黑边，供圆形仪表屏避开边缘裁剪；编码尺寸不变。")),
+        ]
+
         return [
             SettingsSection("春风 EasyConn（MotoPlay）",
                 footer: "iPhone 先加入车机热点（如 CFMOTO-5962fb），车机进入投屏待连界面后再启动 CarPlay。"
@@ -137,79 +211,8 @@ final class CfMotoEasyConnPanel {
                       + "所以上面「画面 › 尺寸/分辨率/宽高比」在本模式下不生效，也不会有黑边。"
                       + "「端口测试」在车机应答后会顺便问出它的分辨率，直接显示在按钮上。"
                       + "声音走 iPhone 或蓝牙，触控暂不支持。",
-                [
-                    addressRow,
-                    .field(CWL("EasyConn 端口"), portField, placeholder: "10930"),
-                    .field(CWL("连不上自动停止（分钟，0 关）"), connectTimeoutField, placeholder: "5"),
-                    .note(CWL("从启动开始计时：车机一直没连上（或掉线后一直没恢复）超过这个时间，就自动停止 CarPlay。只对春风 EasyConn 生效。")),
-                    .action(scanTitle, icon: scanIcon, detail: { [weak self] in self?.scanText }) { [weak self] in
-                        self?.runScan()
-                    },
-                    .action(CWL("端口测试（探测车机）"), icon: ("antenna.radiowaves.left.and.right", .systemGreen),
-                            detail: { [weak self] in self?.probeText }) { [weak self] in
-                        self?.runProbe()
-                    },
-                    .action(testPatternTitle, icon: testPatternIcon, detail: { [weak self] in self?.testPatternDetail }) { [weak self] in
-                        self?.toggleTestPattern()
-                    },
-                ] + (handlebarRow.map { [$0] } ?? []) + (remoteKeypadRow.map { [$0] } ?? []) + (bsdRow.map { [$0] } ?? []) + [
-                    .view(infoBox),
-                    .view(logView),
-                    .action(CWL("浏览器打开实时日志"), icon: ("safari", .systemBlue),
-                            detail: { [weak self] in self?.logURLText }) { [weak self] in
-                        self?.openLogPage()
-                    },
-                    .action(CWL("分享日志文件"), icon: ("square.and.arrow.up", .systemBlue)) { [weak self] in
-                        self?.shareLog()
-                    },
-                    .action(CWL("复制日志"), icon: ("doc.on.doc", .systemBlue)) { [weak self] in
-                        UIPasteboard.general.string = self?.output?.logDump ?? ""
-                    },
-                    .action(CWL("清空日志"), icon: ("trash", .systemGray), destructive: true) { [weak self] in
-                        self?.output?.store.clear()
-                        self?.refreshLogView()
-                    },
-                ]),
-            SettingsSection(CWL("画面参数（手动覆盖）"),
-                [
-                    .field(CWL("码率（Mbps）"), bitrateField, placeholder: "2.5"),
-                    .field(CWL("帧率上限（10–40）"), fpsField, placeholder: "20"),
-                    .field(CWL("关键帧间隔（秒）"), keyframeField, placeholder: "1.0"),
-                    .field(CWL("启动等待画布（秒）"), canvasWaitField, placeholder: "4"),
-                    .field(CWL("固定画布（留空跟随车机）"), canvasField, placeholder: "1024x512"),
-                    .control(CWL("强制 Baseline 3.1"), baselineSwitch),
-                    .control(CWL("静止画面用轻量补帧"), staticPadSwitch),
-                    .control(CWL("静止画面发 P 帧（实验）"), pFrameSwitch),
-                    .note(CWL("打开后静止时发 skip P 帧（对标春风 6.2）：车机保持上一张全质量画面，又清晰又省码率。需要车机解码器支持 P 帧；花屏/卡住就关掉。开启时忽略下方补帧参数。")),
-                    .field(CWL("缓存深度（帧）"), bufferDepthField, placeholder: "6"),
-                    .field(CWL("等关键帧上限（秒）"), idrWaitField, placeholder: "2.0"),
-                    .field(CWL("静止判定（秒）"), staticIdleField, placeholder: "0.35"),
-                    .field(CWL("补帧最小节省（%）"), staticPadSavingField, placeholder: "10"),
-                    .field(CWL("补帧码率上限（Mbps）"), staticPadMaxField, placeholder: "2.0"),
-                    .field(CWL("补帧画质（0.05–0.5）"), staticPadQualityField, placeholder: "0.35"),
-                    .control(CWL("强制全关键帧"), allIntraSwitch),
-                    .control(CWL("内容缩放"), contentScaleSlider),
-                    .note(contentScaleLabel),
-                    .note("当前：" + CfMotoTuning.summary),
-                    .action(CWL("恢复默认参数"), icon: ("arrow.counterclockwise", .systemGray), destructive: true) { [weak self] in
-                        self?.restoreDefaults()
-                    },
-                    .note(CWL("码率：越大越清晰，也越费流量。")),
-                    .note(CWL("帧率：每秒张数；车机不能触摸，20 帧足够，越高越糊。")),
-                    .note(CWL("关键帧间隔：多久发一张完整图；越短丢帧恢复越快、越费流量。")),
-                    .note(CWL("等待画布：开局等车机报分辨率的最长秒数。")),
-                    .note(CWL("固定画布：留空跟随车机；填「宽x高」强制指定。")),
-                    .note(CWL("Baseline：关 = Main profile（更省码率）；开 = Baseline 3.1（兼容性最好）。")),
-                    .note(CWL("静止补帧：画面不动时发小图省流量，代价是静止画面变糊。")),
-                    .note(CWL("缓存深度：允许积压的帧数；大 = 顺但延迟，小 = 跟手但易跳帧。")),
-                    .note(CWL("等关键帧上限：丢关键帧后最多等几秒才用旧图顶。")),
-                    .note(CWL("静止判定：画面多久不动才算静止（只影响静止补帧）。")),
-                    .note(CWL("补帧最小节省：轻量包须比正常关键帧小多少（%）才用它；0 = 只要更小就用。")),
-                    .note(CWL("补帧码率上限：补帧码率最高到多少；调高静止更清晰，但轻量包更大、可能过不了上面的节省门槛。")),
-                    .note(CWL("补帧画质：补帧编码质量，越大越清晰、包越大（与上限/门槛互相制约）。")),
-                    .note(CWL("全关键帧：每帧都是完整图，彻底消除撕裂，带宽约翻倍。")),
-                    .note(CWL("内容缩放：把 CarPlay 画面等比缩小并居中、四周留黑边，供圆形仪表屏避开边缘裁剪；编码尺寸不变。")),
-                ]),
+                connectionRows),
+            SettingsSection(CWL("画面参数（手动覆盖）"), videoRows),
         ]
     }
 

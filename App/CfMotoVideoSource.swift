@@ -1089,7 +1089,7 @@ final class CfMotoVideoSource: VideoFrameSource, @unchecked Sendable {
                 encodedResult = nil
                 // 新编码器会话没有参考帧，下一帧必须强制 IDR（P 帧模式下尤为重要，
                 // 否则 force=false 的 P 帧会参考一个不存在的画面）。
-                lastKeyframe = -.infinity
+                lastKeyframe = -Double.infinity
                 lock.unlock()
             } else {
                 lock.unlock()
