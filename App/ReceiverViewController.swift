@@ -58,6 +58,7 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
     private let handlebarLogView = UITextView()
     private var handlebarLines: [String] = []
     private let handlebarDoubleWindowField = UITextField()
+    private let handlebarTripleTapWindowField = UITextField()
     private let handlebarTargetVolumeSlider = UISlider()
     private let handlebarTargetVolumeLabel = UILabel()
     private let remoteKeypad = RemoteKeypadBLE()
@@ -1330,6 +1331,7 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
         if HandlebarProbe.isEnabled { handlebarProbe.start() }
         // 双击延迟输入框 + 目标音量进度条（控件事件只注册一次）。
         handlebarDoubleWindowField.addTarget(self, action: #selector(handlebarDoubleWindowChanged), for: .editingDidEnd)
+        handlebarTripleTapWindowField.addTarget(self, action: #selector(handlebarTripleTapWindowChanged), for: .editingDidEnd)
         handlebarTargetVolumeSlider.addTarget(self, action: #selector(handlebarTargetVolumeChanged), for: .valueChanged)
         handlebarTargetVolumeSlider.addTarget(self, action: #selector(handlebarTargetVolumeSaved), for: [.touchUpInside, .touchUpOutside])
         receiver.onEylinkState = { [weak self] message in
@@ -3149,7 +3151,7 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
             [
                 self.handlebarTargetVolumeSection(),
                 self.handlebarMappingSection(),
-                self.handlebarTimingSection(),
+                self.handlebarVolumeConditionSection(),
                 SettingsSection(footer: CWL("锁屏时车把音量键的原始记录，排查用。"), [
                     .view(self.handlebarLogView),
                     .action(CWL("复制记录"), icon: ("doc.on.doc", .systemBlue)) {
@@ -3230,7 +3232,7 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
     private func handlebarMappingSection() -> SettingsSection {
         let gestures: [HandlebarGesture] = [.arrowUpShort, .arrowDownShort, .arrowUpDouble, .arrowDownDouble]
         let actions = HandlebarAction.allCases
-        let rows: [SettingsRow] = gestures.map { gesture in
+        let mappingRows: [SettingsRow] = gestures.map { gesture in
             let current = HandlebarMapping.action(for: gesture)
             let menu = ChoiceMenu(items: actions.map(\.title))
             menu.selectedSegmentIndex = actions.firstIndex(of: current) ?? 0
@@ -3239,22 +3241,37 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
             }, for: .valueChanged)
             return .control(gesture.title, icon: ("command", .systemIndigo), menu)
         }
-        return SettingsSection(CWL("按键映射"),
-            footer: CWL("左边是车把动作，右边是要发给 CarPlay 的操作。默认：▲▼单击切换菜单、▲双击确认、▼双击主页。改动下次按键立即生效。"), rows)
-    }
-
-    private func handlebarTimingSection() -> SettingsSection {
         handlebarDoubleWindowField.keyboardType = .numberPad
         handlebarDoubleWindowField.textAlignment = .right
         handlebarDoubleWindowField.text = String(format: "%.0f", HandlebarMapping.doubleTapWindow * 1000)
         handlebarDoubleWindowField.placeholder = "300"
-        return SettingsSection(CWL("双击延迟"),
-            footer: CWL("两次按键间隔小于这个时间就算双击，单位毫秒。默认 300 毫秒，改大更容易出双击。"), [
-                .field(CWL("双击间隔（毫秒）"), handlebarDoubleWindowField, placeholder: "300"),
-                .action(CWL("恢复默认映射与延迟"), icon: ("arrow.counterclockwise", .systemGray)) { [weak self] in
-                    HandlebarMapping.reset()
-                    self?.reloadVisibleSettings()
-                }
+        let rows: [SettingsRow] = mappingRows + [
+            .field(CWL("双击间隔（毫秒）"), handlebarDoubleWindowField, placeholder: "300"),
+            .action(CWL("恢复默认映射与延迟"), icon: ("arrow.counterclockwise", .systemGray)) { [weak self] in
+                HandlebarMapping.reset()
+                self?.reloadVisibleSettings()
+            },
+        ]
+        return SettingsSection(CWL("按键映射"),
+            footer: CWL("左边是车把动作，右边是要发给 CarPlay 的操作。默认：▲▼单击切换菜单、▲双击确认、▼双击主页。双击间隔：两次按键间隔小于这个时间就算双击，单位毫秒，默认 300。改动下次按键立即生效。"), rows)
+    }
+
+    private func handlebarVolumeConditionSection() -> SettingsSection {
+        let tripleSwitch = UISwitch()
+        tripleSwitch.isOn = HandlebarMapping.tripleTapAdjustsVolume
+        tripleSwitch.addAction(UIAction { _ in
+            HandlebarMapping.tripleTapAdjustsVolume = tripleSwitch.isOn
+        }, for: .valueChanged)
+
+        handlebarTripleTapWindowField.keyboardType = .numberPad
+        handlebarTripleTapWindowField.textAlignment = .right
+        handlebarTripleTapWindowField.text = String(format: "%.0f", HandlebarMapping.tripleTapWindow * 1000)
+        handlebarTripleTapWindowField.placeholder = "1200"
+
+        return SettingsSection(CWL("音量调节"),
+            footer: CWL("开启后，三击窗口内同方向按三次音量键，把目标音量上调/下调 5%（音量＋上调、音量－下调），并立即写回系统音量。三击延迟是判定三击的时间窗口。"), [
+                .control(CWL("三击改音量"), icon: ("speaker.wave.3", .systemOrange), tripleSwitch),
+                .field(CWL("三击延迟（毫秒）"), handlebarTripleTapWindowField, placeholder: "1200"),
             ])
     }
 
@@ -3564,6 +3581,14 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
             HandlebarMapping.doubleTapWindow = ms / 1000
         }
         handlebarDoubleWindowField.text = String(format: "%.0f", HandlebarMapping.doubleTapWindow * 1000)
+    }
+
+    @objc private func handlebarTripleTapWindowChanged() {
+        let raw = handlebarTripleTapWindowField.text?.replacingOccurrences(of: ",", with: ".") ?? ""
+        if let ms = Double(raw.trimmingCharacters(in: .whitespaces)), ms >= 300, ms <= 5000 {
+            HandlebarMapping.tripleTapWindow = ms / 1000
+        }
+        handlebarTripleTapWindowField.text = String(format: "%.0f", HandlebarMapping.tripleTapWindow * 1000)
     }
 
     @objc private func handlebarTargetVolumeChanged() {

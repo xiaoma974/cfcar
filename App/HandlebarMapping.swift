@@ -115,6 +115,8 @@ enum HandlebarMapping {
     static func reset() {
         UserDefaults.standard.removeObject(forKey: key)
         UserDefaults.standard.removeObject(forKey: timingKey)
+        UserDefaults.standard.removeObject(forKey: "handlebarTripleTapAdjustsVolume")
+        UserDefaults.standard.removeObject(forKey: "handlebarTripleTapWindow")
     }
 
     private static func stored() -> [HandlebarGesture: HandlebarAction] {
@@ -145,6 +147,22 @@ enum HandlebarMapping {
             return stored > 0 ? stored : 0.20
         }
         set { UserDefaults.standard.set(newValue, forKey: timingKey) }
+    }
+
+    /// 三击改音量：开启后，三击窗口内同方向三次按下把目标音量上调/下调 5%
+    /// （音量＋上调、音量－下调），并立即写回系统音量。默认关。
+    static var tripleTapAdjustsVolume: Bool {
+        get { UserDefaults.standard.bool(forKey: "handlebarTripleTapAdjustsVolume") }
+        set { UserDefaults.standard.set(newValue, forKey: "handlebarTripleTapAdjustsVolume") }
+    }
+
+    /// 三击判定窗口（秒）：同方向三次按下都落在这个窗口内算三击，默认 1.2 秒。
+    static var tripleTapWindow: TimeInterval {
+        get {
+            let stored = UserDefaults.standard.double(forKey: "handlebarTripleTapWindow")
+            return stored > 0 ? stored : 1.2
+        }
+        set { UserDefaults.standard.set(newValue, forKey: "handlebarTripleTapWindow") }
     }
 
     /// Whether a held ▲▼ keeps scrolling instead of moving one step.

@@ -104,6 +104,9 @@ final class HandlebarProbe: @unchecked Sendable {
     /// 第一次按下后延迟触发单击的定时器（等双击窗口关闭）。
     private var singleDelayTimers: [Int: Timer] = [:]
 
+    // 三击识别（三击改音量开启时）：每个方向在三击窗口内的时间戳。
+    private var tapHistory: [Int: [Date]] = [:]
+
     /// 拨回音量用的离屏 MPVolumeView：只有挂到窗口，slider 写值才会真的改变系统音量。
     private var volumeView: MPVolumeView?
     /// 直接实例化的私有 MPVolumeSlider（拨回方式=MPVolumeSlider 时复用）。
@@ -163,6 +166,7 @@ final class HandlebarProbe: @unchecked Sendable {
         singleDelayTimers.values.forEach { $0.invalidate() }
         singleDelayTimers.removeAll()
         lastArrow.removeAll()
+        tapHistory.removeAll()
         volumeView?.removeFromSuperview()
         volumeView = nil
         volumeSlider = nil
@@ -234,12 +238,34 @@ final class HandlebarProbe: @unchecked Sendable {
     /// 否则第一次先憋住，窗口结束没有第二次才判单击。
     /// 注意步进大小随音量区间变化（低位一档 2 格、高位一档 1 格），不能拿步进当双击信号。
     private func handleVolume(direction: Int) {
+        let now = Date()
+
+        // 三击改音量开启：独立检测三击，不干预单击/双击的正常判定。
+        // 三击窗口内同方向第 3 次按下即触发，消耗这次按下，不再走单击/双击。
+        if HandlebarMapping.tripleTapAdjustsVolume {
+            var history = tapHistory[direction] ?? []
+            history.append(now)
+            history = history.filter { now.timeIntervalSince($0) <= HandlebarMapping.tripleTapWindow }
+            tapHistory[direction] = history
+            if history.count >= 3 {
+                tapHistory[direction] = []
+                let delta = direction > 0 ? 5 : -5
+                let oldValue = HandlebarProbe.targetVolumePercent
+                let newValue = min(100, max(0, oldValue + delta))
+                HandlebarProbe.targetVolumePercent = newValue
+                onLog?("三击 \(direction > 0 ? "▲" : "▼") → 目标音量 \(oldValue)% → \(newValue)%（\(delta > 0 ? "+" : "")\(delta)%）")
+                restoreToTargetVolume()
+                cancelPendingSingle(direction)
+                lastArrow[direction] = nil
+                return
+            }
+        }
+
         guard onControl != nil else {
             // 没有回调（映射为不执行）也要把音量拨回，保持音量基线。
             restoreToTargetVolume()
             return
         }
-        let now = Date()
 
         if let last = lastArrow[direction], now.timeIntervalSince(last) < HandlebarMapping.doubleTapWindow {
             // 双击窗口内的第二次：双击。判定结束，统一拨回一次。
