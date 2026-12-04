@@ -388,6 +388,7 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
     private var startupHintTask: DispatchWorkItem?
     private var startupHintGeneration = UUID()
     private let connectionHelp = UILabel()
+    private let homeCredit = UILabel()
     private let logView = UITextView()
     private let videoSurface = H264Surface()
     private let inlineVideoContainer = UIView()
@@ -787,6 +788,12 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
 
         explanation.font = .preferredFont(forTextStyle: .body); explanation.textColor = .secondaryLabel; explanation.numberOfLines = 0
         [heading, explanation, statusLabel, connectionHelp, networkSummary].forEach { $0.adjustsFontForContentSizeCategory = true; $0.lineBreakMode = .byWordWrapping }
+        homeCredit.text = CWL("基于开源项目 CarWithin & OpenCfMoto-ios，借助 DeepSeek 二次开发，针对春风车型进行优化，其他品牌请使用原作者@小米周的1.0.X的新版本。\n此修改版目前仅在 150SCF上实测通过.     抖音:150SCF小马")
+        homeCredit.font = .preferredFont(forTextStyle: .subheadline)
+        homeCredit.textColor = .label
+        homeCredit.textAlignment = .center
+        homeCredit.numberOfLines = 0
+        homeCredit.adjustsFontForContentSizeCategory = true
         statusLabel.font = .preferredFont(forTextStyle: .headline); statusLabel.numberOfLines = 0
         statusLabel.textColor = .systemBlue
         let savedName = UserDefaults.standard.string(forKey: "receiverName")
@@ -835,7 +842,7 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
         startupHint.numberOfLines = 0
         startupHint.adjustsFontForContentSizeCategory = true
         startupHint.isHidden = true
-        let heroStack = UIStackView(arrangedSubviews: [titleStack, explanation, statusRow, startupHint, connectionHelp, receiverPicker, networkSummary])
+        let heroStack = UIStackView(arrangedSubviews: [titleStack, homeCredit, explanation, statusRow, startupHint, connectionHelp, receiverPicker, networkSummary])
         heroStack.axis = .vertical; heroStack.spacing = 14
         heroStack.isLayoutMarginsRelativeArrangement = true
         heroStack.directionalLayoutMargins = NSDirectionalEdgeInsets(top: 22, leading: 20, bottom: 22, trailing: 20)
@@ -3195,7 +3202,8 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
                 .control(CWL("锁屏才生效"), icon: ("lock.fill", .systemPurple), lockOnly),
                 .control(CWL("目标音量"), icon: ("speaker.wave.2.fill", .systemOrange), slider),
                 .control(CWL("拨回方式"), icon: ("arrow.uturn.backward", .systemBlue), restoreMenu),
-                .note(handlebarTargetVolumeLabel)
+                .note(handlebarTargetVolumeLabel),
+                .note(CWL("为了安全请勿骑行中操作!!!\n手机连接车机 车机连接耳机的车型 理论上不可用(春风仿赛)\n使用前提，手机播放音乐后连接车机，按键后可以控制音乐的音量（必须）\n⚠️ 实验性功能，使用前请先预设目标音量。\n测试环境IOS27.0.1 春风150scf\n• CarPlay 启动后，音量键映射为功能键：\n• 每次按键后音量拨回固定值（当无法拨回时，自动切换拨回方式）\n• 默认「锁屏才生效」，勾选后只在锁屏后映射功能键\n• 双击间隔默认 300ms，可在「双击延迟」调整\n延迟太小，双击无法触发。延迟太大，两次正常单击会变成双击\n• CarPlay 未启动时，音量键仍是普通音量调节\n----抖音:150SCF小马"))
             ])
     }
 
@@ -5466,6 +5474,13 @@ extension ReceiverViewController {
         version.font = .preferredFont(forTextStyle: .subheadline)
         version.textColor = .secondaryLabel
         version.adjustsFontForContentSizeCategory = true
+        let credit = UILabel()
+        credit.text = CWL("基于开源项目 CarWithin & OpenCfMoto-ios，借助 DeepSeek 二次开发，针对春风车型进行优化，其他品牌请使用原作者@小米周的1.0.X的新版本。\n此修改版目前仅在 150SCF上实测通过.     抖音:150SCF小马")
+        credit.font = .preferredFont(forTextStyle: .caption1)
+        credit.textColor = .tertiaryLabel
+        credit.textAlignment = .center
+        credit.numberOfLines = 0
+        credit.adjustsFontForContentSizeCategory = true
         let introduction = UILabel()
         introduction.text = CWL("在 iPhone 上启动 CarPlay，通过浏览器或兼容的 CarLife 车机查看和操控。")
         introduction.font = .preferredFont(forTextStyle: .subheadline)
@@ -5474,7 +5489,7 @@ extension ReceiverViewController {
         introduction.textAlignment = .center
         introduction.numberOfLines = 0
 
-        let card = UIStackView(arrangedSubviews: [icon, name, version, introduction])
+        let card = UIStackView(arrangedSubviews: [icon, name, version, credit, introduction])
         card.axis = .vertical
         card.alignment = .center
         card.spacing = 4

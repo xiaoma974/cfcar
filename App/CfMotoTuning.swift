@@ -143,7 +143,7 @@ enum CfMotoTuning {
     /// The parsed override, or nil when it is absent or malformed.
     static var canvasOverrideSize: (width: Int, height: Int)? {
         guard let raw = canvasOverride else { return nil }
-        let parts = raw.lowercased().split(separator: "x")
+        let parts = raw.lowercased().replacingOccurrences(of: "*", with: "x").split(separator: "x")
         guard parts.count == 2, let w = Int(parts[0]), let h = Int(parts[1]), w >= 320, h >= 320 else { return nil }
         return (w / 2 * 2, h / 2 * 2)
     }

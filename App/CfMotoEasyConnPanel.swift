@@ -38,6 +38,10 @@ final class CfMotoEasyConnPanel {
     /// 画面参数入口行，由宿主（ReceiverViewController）注入，插在「测试图案」下方。
     var videoPageRow: SettingsRow?
 
+    private static let authorURL = URL(string: "https://v.douyin.com/O5t53whlfhQ")!
+    private static let supportURL = URL(string: "https://qr.alipay.com/fkx10645kpvdtzpiis4zzac")!
+    private static let tutorialURL = URL(string: "https://v.douyin.com/k1PvmQL1BVo/")!
+
     private let portField: UITextField = {
         let field = UITextField()
         field.keyboardType = .numberPad
@@ -51,10 +55,11 @@ final class CfMotoEasyConnPanel {
     private let fpsField = CfMotoEasyConnPanel.numberField("20", decimal: false)
     private let keyframeField = CfMotoEasyConnPanel.numberField("1.0", decimal: true)
     private let canvasWaitField = CfMotoEasyConnPanel.numberField("4", decimal: false)
-    private let canvasField = CfMotoEasyConnPanel.plainField("1024x512")
+    private let canvasField = CfMotoEasyConnPanel.plainField("1024*512")
     private let baselineSwitch = UISwitch()
     private let staticPadSwitch = UISwitch()
     private let pFrameSwitch = UISwitch()
+    private let allIntraSwitch = UISwitch()
     private let bufferDepthField = CfMotoEasyConnPanel.numberField("6", decimal: false)
     private let idrWaitField = CfMotoEasyConnPanel.numberField("2.0", decimal: true)
     private let staticIdleField = CfMotoEasyConnPanel.numberField("0.35", decimal: true)
@@ -113,7 +118,7 @@ final class CfMotoEasyConnPanel {
         }
         portField.addTarget(self, action: #selector(commitPort), for: .editingDidEnd)
         portField.addTarget(self, action: #selector(commitPort), for: .editingDidEndOnExit)
-        for toggle in [baselineSwitch, staticPadSwitch, pFrameSwitch] {
+        for toggle in [baselineSwitch, staticPadSwitch, allIntraSwitch, pFrameSwitch] {
             toggle.addTarget(self, action: #selector(commitTuning), for: .valueChanged)
         }
         contentScaleSlider.minimumValue = 0.5
@@ -171,7 +176,23 @@ final class CfMotoEasyConnPanel {
             },
         ]
 
-        let connectionRows: [SettingsRow] = linkRows + optionalRows + logRows
+        let creditRows: [SettingsRow] = [
+            .note(CWL("端口测试前 关闭春风官方APP后台\n春风车机IP默认为192.168.0.1或192.168.49.1\n端口测试不通过请尝试更换车机IP")),
+            .note(CWL("下方赞助跟关注的是修改者150SCF小马   原作者抖音@小米周")),
+            .externalLink(CWL("抖音（获取更新）"), icon: ("heart.fill", .systemRed), detail: CWL("关注修改者")) {
+                UIApplication.shared.open(Self.authorURL)
+            },
+            .externalLink(CWL("赞助"), icon: ("cup.and.saucer.fill", .systemOrange), detail: CWL("请修改者喝瑞幸")) {
+                UIApplication.shared.open(Self.supportURL)
+            },
+            .externalLink(CWL("使用教程"), icon: ("book.fill", .systemBlue), detail: CWL("抖音视频")) {
+                UIApplication.shared.open(Self.tutorialURL)
+            },
+            .note(CWL("西安的车友使用有问题，可以私聊我，方便我来排查问题")),
+            .note(CWL("基于开源项目 CarWithin & OpenCfMoto-ios，借助 DeepSeek 二次开发，针对春风车型进行优化，其他品牌请使用原作者@小米周的1.0.X的新版本。\n此修改版目前仅在 150SCF上实测通过.     抖音:150SCF小马")),
+        ]
+
+        let connectionRows: [SettingsRow] = linkRows + optionalRows + logRows + creditRows
 
         return [
             SettingsSection("春风 EasyConn（MotoPlay）", connectionRows),
@@ -196,10 +217,11 @@ final class CfMotoEasyConnPanel {
             .control(CWL("静止画面用轻量补帧"), staticPadSwitch),
         ] + staticPadRows + [
             .field(CWL("启动等待画布（秒）"), canvasWaitField, placeholder: "4"),
-            .field(CWL("固定画布（留空跟随车机）"), canvasField, placeholder: "1024x512"),
+            .field(CWL("固定画布（留空跟随车机）"), canvasField, placeholder: "1024*512"),
             .control(CWL("强制 Baseline 3.1"), baselineSwitch),
             .field(CWL("缓存深度（帧）"), bufferDepthField, placeholder: "6"),
             .field(CWL("等关键帧上限（秒）"), idrWaitField, placeholder: "2.0"),
+            .control(CWL("强制全关键帧"), allIntraSwitch),
             .control(CWL("内容缩放"), contentScaleSlider),
             .note(contentScaleLabel),
             .note("当前：" + CfMotoTuning.summary),
@@ -219,10 +241,11 @@ final class CfMotoEasyConnPanel {
             .note(CWL("补帧画质：补帧小图的清晰度。越大越清楚，也越费流量。")),
             .note(CWL("补帧最小节省：补帧小图得省下多少流量才值得用。默认 10 就行，不用动。")),
             .note(CWL("等待画布：开机时最多等车机几秒来报屏幕尺寸。只有开机画面老糊才调大，一般不用动。")),
-            .note(CWL("固定画布：固定画面尺寸。留空 = 自动跟车机走；只有画面比例不对或糊了，才填车机的真实分辨率（比如 1024x512）。")),
+            .note(CWL("固定画布：固定画面尺寸。留空 = 自动跟车机走；只有画面比例不对或糊了，才填车机的真实分辨率（比如 1024*512）。")),
             .note(CWL("Baseline：保持关闭。这是给很老的车机做兼容用的，正常开着又省又清晰。")),
             .note(CWL("缓存深度：画面缓存几帧。默认 6 是均衡值，不用动。")),
             .note(CWL("等关键帧上限：画面卡住后最多用旧画面撑几秒才刷新。默认 2 秒就行。")),
+            .note(CWL("全关键帧：每一帧都是完整画面，不怕丢帧、不怕花屏，但流量翻倍。链路正常就不用开。")),
             .note(CWL("内容缩放：画面四周留黑边，避免圆形屏幕把边缘裁掉。方屏保持 100% 不用动。")),
         ]
 
@@ -494,6 +517,7 @@ final class CfMotoEasyConnPanel {
         }
         if let value = number(staticPadMaxField) { CfMotoTuning.staticPadMaxMbps = value }
         if let value = number(staticPadQualityField) { CfMotoTuning.staticPadQuality = value }
+        CfMotoTuning.allIntra = allIntraSwitch.isOn
         if let value = Int((connectTimeoutField.text ?? "").trimmingCharacters(in: .whitespaces)) {
             CfMotoTuning.connectTimeoutMinutes = value
         }
@@ -526,6 +550,7 @@ final class CfMotoEasyConnPanel {
         staticPadSavingField.text = "\(CfMotoTuning.staticPadMinSavingPct)"
         staticPadMaxField.text = trimmed(CfMotoTuning.staticPadMaxMbps, digits: 2)
         staticPadQualityField.text = trimmed(CfMotoTuning.staticPadQuality, digits: 2)
+        allIntraSwitch.isOn = CfMotoTuning.allIntra
         connectTimeoutField.text = "\(CfMotoTuning.connectTimeoutMinutes)"
         contentScaleSlider.value = Float(CfMotoTuning.contentScale)
         updateContentScaleLabel()
