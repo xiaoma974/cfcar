@@ -70,13 +70,14 @@ final class HandlebarProbe: @unchecked Sendable {
         set { UserDefaults.standard.set(newValue, forKey: "easyConnHandlebarEnabled") }
     }
 
-    /// 目标音量（0–100）。每次按键后把系统音量拨回这个值；0 表示静音。
+    /// 目标音量（1–99）。每次按键后把系统音量拨回这个值；避开 0/100 边界，
+    /// 否则音量键顶到最高/最低后不再变化，收不到下一次按键。
     static var targetVolumePercent: Int {
         get {
             let v = UserDefaults.standard.integer(forKey: "easyConnHandlebarTargetVolume")
-            return (0 ... 100).contains(v) ? v : 50
+            return (1 ... 99).contains(v) ? v : 50
         }
-        set { UserDefaults.standard.set(min(100, max(0, newValue)), forKey: "easyConnHandlebarTargetVolume") }
+        set { UserDefaults.standard.set(min(99, max(1, newValue)), forKey: "easyConnHandlebarTargetVolume") }
     }
 
     /// 目标音量换算成 0…1。
@@ -251,7 +252,7 @@ final class HandlebarProbe: @unchecked Sendable {
                 tapHistory[direction] = []
                 let delta = direction > 0 ? 5 : -5
                 let oldValue = HandlebarProbe.targetVolumePercent
-                let newValue = min(100, max(0, oldValue + delta))
+                let newValue = min(99, max(1, oldValue + delta))
                 HandlebarProbe.targetVolumePercent = newValue
                 onLog?("三击 \(direction > 0 ? "▲" : "▼") → 目标音量 \(oldValue)% → \(newValue)%（\(delta > 0 ? "+" : "")\(delta)%）")
                 restoreToTargetVolume()

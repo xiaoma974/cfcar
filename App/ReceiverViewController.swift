@@ -3183,11 +3183,10 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
         }, for: .valueChanged)
 
         let slider = handlebarTargetVolumeSlider
-        slider.minimumValue = 0
-        slider.maximumValue = 100
-        let stepped = Int((Float(HandlebarProbe.targetVolumePercent) / 5).rounded()) * 5
-        slider.value = Float(max(0, stepped))
-        handlebarTargetVolumeLabel.text = CWL("目标音量：") + "\(Int(slider.value))%"
+        slider.minimumValue = 1
+        slider.maximumValue = 99
+        slider.value = Float(HandlebarProbe.targetVolumePercent)
+        handlebarTargetVolumeLabel.text = CWL("目标音量：") + "\(HandlebarProbe.targetVolumePercent)%"
         handlebarTargetVolumeLabel.font = .preferredFont(forTextStyle: .footnote)
         handlebarTargetVolumeLabel.textColor = .secondaryLabel
 
@@ -3203,7 +3202,7 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
         let prerequisiteTitle = CWL("使用前提，手机播放音乐后连接车机，按键后可以控制音乐的音量（必须）")
         let safetyTitle = CWL("为了安全请勿骑行中操作!!!")
         let raceBikeNote = CWL("手机连接车机 车机连接耳机的车型 理论上不可用(春风仿赛)")
-        let hintBody = CWL("⚠️ 实验性功能，使用前请先预设目标音量。\n测试环境IOS27.0.1 春风150scf\n• CarPlay 启动后，音量键映射为功能键：\n• 每次按键后音量拨回固定值（当无法拨回时，自动切换拨回方式）\n• 默认「锁屏才生效」，勾选后只在锁屏后映射功能键\n• 双击间隔默认 300ms，可在「双击延迟」调整\n延迟太小，双击无法触发。延迟太大，两次正常单击会变成双击\n• CarPlay 未启动时，音量键仍是普通音量调节\n----抖音:150SCF小马")
+        let hintBody = CWL("⚠️ 实验性功能，使用前请先预设目标音量。\n测试环境IOS27.0.1 春风150scf\n• CarPlay 启动后，音量键映射为功能键：\n• 每次按键后音量拨回固定值（当无法拨回时，自动切换拨回方式）\n• 目标音量范围 1%～99%：避开最高/最低，否则音量键顶到边界会收不到\n• 默认「锁屏才生效」，勾选后只在锁屏后映射功能键\n• 双击间隔默认 300ms，可在「双击延迟」调整\n延迟太小，双击无法触发。延迟太大，两次正常单击会变成双击\n• CarPlay 未启动时，音量键仍是普通音量调节\n----抖音:150SCF小马")
         let full = safetyTitle + "\n" + raceBikeNote + "\n" + prerequisiteTitle + "\n" + hintBody
         let ns = full as NSString
         let attributed = NSMutableAttributedString(string: full, attributes: [
@@ -3592,12 +3591,12 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
     }
 
     @objc private func handlebarTargetVolumeChanged() {
-        let stepped = Int((handlebarTargetVolumeSlider.value / 5).rounded()) * 5
+        let stepped = Int(handlebarTargetVolumeSlider.value.rounded())
         handlebarTargetVolumeLabel.text = CWL("目标音量：") + "\(stepped)%"
     }
 
     @objc private func handlebarTargetVolumeSaved() {
-        let stepped = max(0, Int((handlebarTargetVolumeSlider.value / 5).rounded()) * 5)
+        let stepped = min(99, max(1, Int(handlebarTargetVolumeSlider.value.rounded())))
         handlebarTargetVolumeSlider.value = Float(stepped)
         HandlebarProbe.targetVolumePercent = stepped
         handlebarTargetVolumeLabel.text = CWL("目标音量：") + "\(stepped)%（已保存）"
