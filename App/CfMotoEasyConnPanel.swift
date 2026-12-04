@@ -59,7 +59,6 @@ final class CfMotoEasyConnPanel {
     private let staticPadSavingField = CfMotoEasyConnPanel.numberField("30", decimal: false)
     private let staticPadMaxField = CfMotoEasyConnPanel.numberField("0.8", decimal: true)
     private let staticPadQualityField = CfMotoEasyConnPanel.numberField("0.15", decimal: true)
-    private let allIntraSwitch = UISwitch()
     private let connectTimeoutField = CfMotoEasyConnPanel.numberField("5", decimal: false)
     private let contentScaleSlider = UISlider()
     private let contentScaleLabel = UILabel()
@@ -112,7 +111,7 @@ final class CfMotoEasyConnPanel {
         }
         portField.addTarget(self, action: #selector(commitPort), for: .editingDidEnd)
         portField.addTarget(self, action: #selector(commitPort), for: .editingDidEndOnExit)
-        for toggle in [baselineSwitch, staticPadSwitch, allIntraSwitch, pFrameSwitch] {
+        for toggle in [baselineSwitch, staticPadSwitch, pFrameSwitch] {
             toggle.addTarget(self, action: #selector(commitTuning), for: .valueChanged)
         }
         contentScaleSlider.minimumValue = 0.5
@@ -172,23 +171,25 @@ final class CfMotoEasyConnPanel {
 
         let connectionRows: [SettingsRow] = linkRows + optionalRows + logRows
 
+        let staticPadRows: [SettingsRow] = staticPadSwitch.isOn ? [
+            .field(CWL("补帧码率上限（Mbps）"), staticPadMaxField, placeholder: "2.0"),
+            .field(CWL("补帧画质（0.05–0.5）"), staticPadQualityField, placeholder: "0.35"),
+            .field(CWL("补帧最小节省（%）"), staticPadSavingField, placeholder: "10"),
+        ] : []
+
         let videoParamRows: [SettingsRow] = [
             .field(CWL("码率（Mbps）"), bitrateField, placeholder: "5"),
             .field(CWL("帧率上限（10–40）"), fpsField, placeholder: "20"),
             .field(CWL("关键帧间隔（秒）"), keyframeField, placeholder: "1.0"),
+            .control(CWL("静止画面发 P 帧（实验）"), pFrameSwitch),
+            .field(CWL("静止判定（秒）"), staticIdleField, placeholder: "0.35"),
+            .control(CWL("静止画面用轻量补帧"), staticPadSwitch),
+        ] + staticPadRows + [
             .field(CWL("启动等待画布（秒）"), canvasWaitField, placeholder: "4"),
             .field(CWL("固定画布（留空跟随车机）"), canvasField, placeholder: "1024x512"),
             .control(CWL("强制 Baseline 3.1"), baselineSwitch),
-            .control(CWL("静止画面用轻量补帧"), staticPadSwitch),
-            .control(CWL("静止画面发 P 帧（实验）"), pFrameSwitch),
-            .note(CWL("打开后静止时发 skip P 帧（对标春风 6.2）：车机保持上一张全质量画面，又清晰又省码率。需要车机解码器支持 P 帧；花屏/卡住就关掉。开启时忽略下方补帧参数。")),
             .field(CWL("缓存深度（帧）"), bufferDepthField, placeholder: "6"),
             .field(CWL("等关键帧上限（秒）"), idrWaitField, placeholder: "2.0"),
-            .field(CWL("静止判定（秒）"), staticIdleField, placeholder: "0.35"),
-            .field(CWL("补帧最小节省（%）"), staticPadSavingField, placeholder: "10"),
-            .field(CWL("补帧码率上限（Mbps）"), staticPadMaxField, placeholder: "2.0"),
-            .field(CWL("补帧画质（0.05–0.5）"), staticPadQualityField, placeholder: "0.35"),
-            .control(CWL("强制全关键帧"), allIntraSwitch),
             .control(CWL("内容缩放"), contentScaleSlider),
             .note(contentScaleLabel),
             .note("当前：" + CfMotoTuning.summary),
@@ -198,21 +199,21 @@ final class CfMotoEasyConnPanel {
         ]
 
         let videoHelpRows: [SettingsRow] = [
-            .note(CWL("码率：越大越清晰，也越费流量。")),
-            .note(CWL("帧率：每秒张数；车机不能触摸，20 帧足够，越高越糊。")),
-            .note(CWL("关键帧间隔：多久发一张完整图；越短丢帧恢复越快、越费流量。")),
-            .note(CWL("等待画布：开局等车机报分辨率的最长秒数。")),
-            .note(CWL("固定画布：留空跟随车机；填「宽x高」强制指定。")),
-            .note(CWL("Baseline：关 = Main profile（更省码率）；开 = Baseline 3.1（兼容性最好）。")),
-            .note(CWL("静止补帧：画面不动时发小图省流量，代价是静止画面变糊。")),
-            .note(CWL("缓存深度：允许积压的帧数；大 = 顺但延迟，小 = 跟手但易跳帧。")),
-            .note(CWL("等关键帧上限：丢关键帧后最多等几秒才用旧图顶。")),
-            .note(CWL("静止判定：画面多久不动才算静止（只影响静止补帧）。")),
-            .note(CWL("补帧最小节省：轻量包须比正常关键帧小多少（%）才用它；0 = 只要更小就用。")),
-            .note(CWL("补帧码率上限：补帧码率最高到多少；调高静止更清晰，但轻量包更大、可能过不了上面的节省门槛。")),
-            .note(CWL("补帧画质：补帧编码质量，越大越清晰、包越大（与上限/门槛互相制约）。")),
-            .note(CWL("全关键帧：每帧都是完整图，彻底消除撕裂，带宽约翻倍。")),
-            .note(CWL("内容缩放：把 CarPlay 画面等比缩小并居中、四周留黑边，供圆形仪表屏避开边缘裁剪；编码尺寸不变。")),
+            .note(CWL("码率：画面的清晰度。越大越清楚，也越费流量，一般 5 就够。")),
+            .note(CWL("帧率：每秒显示多少张画面。20 就很流畅，调高更费流量还没什么用。")),
+            .note(CWL("关键帧间隔：每隔几秒传一张完整画面当「基准」。数字越小，断线后恢复越快，但越费流量。不动它就行。")),
+            .note(CWL("静止发 P 帧：画面不动时也能大幅省流量（比补帧更省、还不糊）。车机显示正常就保持打开；花屏或卡住再关掉。")),
+            .note(CWL("静止判定：画面几秒不动就算「静止」（只有开补帧时才用得上）。")),
+            .note(CWL("静止补帧：备用的省流开关（上面 P 帧关掉时才生效）：画面不动时传一张稍糊的小图来省流量。")),
+            .note(CWL("补帧码率上限：补帧小图最多用多少清晰度。调高静止更清楚，但更费流量。")),
+            .note(CWL("补帧画质：补帧小图的清晰度。越大越清楚，也越费流量。")),
+            .note(CWL("补帧最小节省：补帧小图得省下多少流量才值得用。默认 10 就行，不用动。")),
+            .note(CWL("等待画布：开机时最多等车机几秒来报屏幕尺寸。只有开机画面老糊才调大，一般不用动。")),
+            .note(CWL("固定画布：固定画面尺寸。留空 = 自动跟车机走；只有画面比例不对或糊了，才填车机的真实分辨率（比如 1024x512）。")),
+            .note(CWL("Baseline：保持关闭。这是给很老的车机做兼容用的，正常开着又省又清晰。")),
+            .note(CWL("缓存深度：画面缓存几帧。默认 6 是均衡值，不用动。")),
+            .note(CWL("等关键帧上限：画面卡住后最多用旧画面撑几秒才刷新。默认 2 秒就行。")),
+            .note(CWL("内容缩放：画面四周留黑边，避免圆形屏幕把边缘裁掉。方屏保持 100% 不用动。")),
         ]
 
         let videoRows: [SettingsRow] = videoParamRows + videoHelpRows
@@ -490,7 +491,6 @@ final class CfMotoEasyConnPanel {
         }
         if let value = number(staticPadMaxField) { CfMotoTuning.staticPadMaxMbps = value }
         if let value = number(staticPadQualityField) { CfMotoTuning.staticPadQuality = value }
-        CfMotoTuning.allIntra = allIntraSwitch.isOn
         if let value = Int((connectTimeoutField.text ?? "").trimmingCharacters(in: .whitespaces)) {
             CfMotoTuning.connectTimeoutMinutes = value
         }
@@ -523,7 +523,6 @@ final class CfMotoEasyConnPanel {
         staticPadSavingField.text = "\(CfMotoTuning.staticPadMinSavingPct)"
         staticPadMaxField.text = trimmed(CfMotoTuning.staticPadMaxMbps, digits: 2)
         staticPadQualityField.text = trimmed(CfMotoTuning.staticPadQuality, digits: 2)
-        allIntraSwitch.isOn = CfMotoTuning.allIntra
         connectTimeoutField.text = "\(CfMotoTuning.connectTimeoutMinutes)"
         contentScaleSlider.value = Float(CfMotoTuning.contentScale)
         updateContentScaleLabel()
