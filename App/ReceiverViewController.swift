@@ -3196,6 +3196,26 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
             VolumeRestore.selected = restoreModes[restoreMenu.selectedSegmentIndex]
         }, for: .valueChanged)
 
+        let carplayHint = UILabel()
+        carplayHint.numberOfLines = 0
+        let prerequisiteTitle = CWL("使用前提，手机播放音乐后连接车机，按键后可以控制音乐的音量（必须）")
+        let safetyTitle = CWL("为了安全请勿骑行中操作!!!")
+        let raceBikeNote = CWL("手机连接车机 车机连接耳机的车型 理论上不可用(春风仿赛)")
+        let hintBody = CWL("⚠️ 实验性功能，使用前请先预设目标音量。\n测试环境IOS27.0.1 春风150scf\n• CarPlay 启动后，音量键映射为功能键：\n• 每次按键后音量拨回固定值（当无法拨回时，自动切换拨回方式）\n• 默认「锁屏才生效」，勾选后只在锁屏后映射功能键\n• 双击间隔默认 300ms，可在「双击延迟」调整\n延迟太小，双击无法触发。延迟太大，两次正常单击会变成双击\n• CarPlay 未启动时，音量键仍是普通音量调节\n----抖音:150SCF小马")
+        let full = safetyTitle + "\n" + raceBikeNote + "\n" + prerequisiteTitle + "\n" + hintBody
+        let ns = full as NSString
+        let attributed = NSMutableAttributedString(string: full, attributes: [
+            .font: UIFont.preferredFont(forTextStyle: .footnote),
+            .foregroundColor: UIColor.systemOrange
+        ])
+        attributed.addAttribute(.font, value: UIFont.preferredFont(forTextStyle: .body), range: ns.range(of: prerequisiteTitle))
+        attributed.addAttribute(.foregroundColor, value: UIColor.systemOrange, range: ns.range(of: prerequisiteTitle))
+        attributed.addAttribute(.font, value: UIFont.preferredFont(forTextStyle: .title2), range: ns.range(of: safetyTitle))
+        attributed.addAttribute(.foregroundColor, value: UIColor.systemRed, range: ns.range(of: safetyTitle))
+        attributed.addAttribute(.font, value: UIFont.preferredFont(forTextStyle: .body), range: ns.range(of: raceBikeNote))
+        attributed.addAttribute(.foregroundColor, value: UIColor.systemRed, range: ns.range(of: raceBikeNote))
+        carplayHint.attributedText = attributed
+
         return SettingsSection(CWL("开关与目标音量"),
             footer: CWL("开启后保存状态，App 下次启动自动生效。每次手势判定后，音量拨回一次下面的目标值。「锁屏才生效」关闭时，不锁屏也会把音量键当车把按键。"), [
                 .control(CWL("启用车把按键控制"), icon: ("hand.tap", .systemGreen), toggle),
@@ -3203,7 +3223,7 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
                 .control(CWL("目标音量"), icon: ("speaker.wave.2.fill", .systemOrange), slider),
                 .control(CWL("拨回方式"), icon: ("arrow.uturn.backward", .systemBlue), restoreMenu),
                 .note(handlebarTargetVolumeLabel),
-                .note(CWL("为了安全请勿骑行中操作!!!\n手机连接车机 车机连接耳机的车型 理论上不可用(春风仿赛)\n使用前提，手机播放音乐后连接车机，按键后可以控制音乐的音量（必须）\n⚠️ 实验性功能，使用前请先预设目标音量。\n测试环境IOS27.0.1 春风150scf\n• CarPlay 启动后，音量键映射为功能键：\n• 每次按键后音量拨回固定值（当无法拨回时，自动切换拨回方式）\n• 默认「锁屏才生效」，勾选后只在锁屏后映射功能键\n• 双击间隔默认 300ms，可在「双击延迟」调整\n延迟太小，双击无法触发。延迟太大，两次正常单击会变成双击\n• CarPlay 未启动时，音量键仍是普通音量调节\n----抖音:150SCF小马"))
+                .view(carplayHint)
             ])
     }
 

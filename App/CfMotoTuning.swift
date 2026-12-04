@@ -140,12 +140,17 @@ enum CfMotoTuning {
         }
     }
 
+    /// 解析「宽*高」（也兼容「宽x高」），无效返回 nil。下限 160 是给圆形屏中央的长方形 CarPlay 窗口留余地。
+    static func parsedCanvas(_ raw: String?) -> (width: Int, height: Int)? {
+        guard let raw, !raw.isEmpty else { return nil }
+        let parts = raw.lowercased().replacingOccurrences(of: "*", with: "x").split(separator: "x")
+        guard parts.count == 2, let w = Int(parts[0]), let h = Int(parts[1]), w >= 160, h >= 160 else { return nil }
+        return (w / 2 * 2, h / 2 * 2)
+    }
+
     /// The parsed override, or nil when it is absent or malformed.
     static var canvasOverrideSize: (width: Int, height: Int)? {
-        guard let raw = canvasOverride else { return nil }
-        let parts = raw.lowercased().replacingOccurrences(of: "*", with: "x").split(separator: "x")
-        guard parts.count == 2, let w = Int(parts[0]), let h = Int(parts[1]), w >= 320, h >= 320 else { return nil }
-        return (w / 2 * 2, h / 2 * 2)
+        parsedCanvas(canvasOverride)
     }
 
     // MARK: Housekeeping
