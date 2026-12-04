@@ -56,8 +56,7 @@ final class CfMotoEasyConnPanel {
     private let fpsField = CfMotoEasyConnPanel.numberField("20", decimal: false)
     private let keyframeField = CfMotoEasyConnPanel.numberField("1.0", decimal: true)
     private let canvasWaitField = CfMotoEasyConnPanel.numberField("4", decimal: false)
-    private let canvasWidthField = CfMotoEasyConnPanel.numberField("1024", decimal: false)
-    private let canvasHeightField = CfMotoEasyConnPanel.numberField("512", decimal: false)
+    private let canvasField = CfMotoEasyConnPanel.plainField("1024*512")
     private let baselineSwitch = UISwitch()
     private let staticPadSwitch = UISwitch()
     private let pFrameSwitch = UISwitch()
@@ -113,7 +112,7 @@ final class CfMotoEasyConnPanel {
 
     init() {
         for field in [bitrateField, fpsField, keyframeField, canvasWaitField,
-                      canvasWidthField, canvasHeightField,
+                      canvasField,
                       bufferDepthField, idrWaitField, staticIdleField, staticPadSavingField,
                       staticPadMaxField, staticPadQualityField, connectTimeoutField] {
             field.addTarget(self, action: #selector(commitTuning), for: .editingDidEnd)
@@ -220,8 +219,7 @@ final class CfMotoEasyConnPanel {
             .control(CWL("静止画面用轻量补帧"), staticPadSwitch),
         ] + staticPadRows + [
             .field(CWL("启动等待画布（秒）"), canvasWaitField, placeholder: "4"),
-            .field(CWL("固定画布宽度（留空跟随车机）"), canvasWidthField, placeholder: "1024"),
-            .field(CWL("固定画布高度（留空跟随车机）"), canvasHeightField, placeholder: "512"),
+            .field(CWL("固定画布（留空跟随车机）"), canvasField, placeholder: "1024*512"),
             .control(CWL("强制 Baseline 3.1"), baselineSwitch),
             .field(CWL("缓存深度（帧）"), bufferDepthField, placeholder: "6"),
             .field(CWL("等关键帧上限（秒）"), idrWaitField, placeholder: "2.0"),
@@ -245,7 +243,7 @@ final class CfMotoEasyConnPanel {
             .note(CWL("补帧画质：补帧小图的清晰度。越大越清楚，也越费流量。")),
             .note(CWL("补帧最小节省：补帧小图得省下多少流量才值得用。默认 10 就行，不用动。")),
             .note(CWL("等待画布：开机时最多等车机几秒来报屏幕尺寸。只有开机画面老糊才调大，一般不用动。")),
-            .note(CWL("固定画布：宽、高都填；留空 = 自动跟车机走。只有画面比例不对或糊了，才填车机的真实分辨率（比如宽 1024、高 512）。改完需停止再启动 CarPlay 生效。")),
+            .note(CWL("固定画布：填「宽*高」（比如 1024*512），星号用键盘输入；留空 = 自动跟车机走。只有画面比例不对或糊了，才填车机的真实分辨率。改完需停止再启动 CarPlay 生效。")),
             .note(CWL("Baseline：保持关闭。这是给很老的车机做兼容用的，正常开着又省又清晰。")),
             .note(CWL("缓存深度：画面缓存几帧。默认 6 是均衡值，不用动。")),
             .note(CWL("等关键帧上限：画面卡住后最多用旧画面撑几秒才刷新。默认 2 秒就行。")),
@@ -544,21 +542,16 @@ final class CfMotoEasyConnPanel {
         if let value = Int((fpsField.text ?? "").trimmingCharacters(in: .whitespaces)) { CfMotoTuning.frameRate = value }
         if let value = number(keyframeField) { CfMotoTuning.keyframeSeconds = value }
         if let value = number(canvasWaitField) { CfMotoTuning.canvasWaitSeconds = value }
-        let canvasW = (canvasWidthField.text ?? "").trimmingCharacters(in: .whitespaces)
-        let canvasH = (canvasHeightField.text ?? "").trimmingCharacters(in: .whitespaces)
-        if canvasW.isEmpty || canvasH.isEmpty {
-            // 只要有一个留空，就当「跟随车机」—— 避免删一个字段时被「不保存」拦下而删不掉。
+        let rawCanvas = (canvasField.text ?? "").trimmingCharacters(in: .whitespaces)
+        if rawCanvas.isEmpty {
             if CfMotoTuning.canvasOverride != nil {
                 output?.log(CWL("固定画布已清空，跟随车机"))
             }
             CfMotoTuning.canvasOverride = ""
+        } else if CfMotoTuning.parsedCanvas(rawCanvas) == nil {
+            output?.log(CWL("固定画布无效（需 宽*高，宽高都 ≥160），未保存：") + rawCanvas)
         } else {
-            let rawCanvas = "\(canvasW)*\(canvasH)"
-            if CfMotoTuning.parsedCanvas(rawCanvas) == nil {
-                output?.log(CWL("固定画布无效（需宽高都 ≥160），未保存：") + rawCanvas)
-            } else {
-                CfMotoTuning.canvasOverride = rawCanvas
-            }
+            CfMotoTuning.canvasOverride = rawCanvas
         }
         CfMotoTuning.forceBaseline = baselineSwitch.isOn
         CfMotoTuning.staticPadEnabled = staticPadSwitch.isOn
@@ -595,11 +588,9 @@ final class CfMotoEasyConnPanel {
         keyframeField.text = trimmed(CfMotoTuning.keyframeSeconds, digits: 1)
         canvasWaitField.text = trimmed(CfMotoTuning.canvasWaitSeconds, digits: 0)
         if let size = CfMotoTuning.canvasOverrideSize {
-            canvasWidthField.text = "\(size.width)"
-            canvasHeightField.text = "\(size.height)"
+            canvasField.text = "\(size.width)*\(size.height)"
         } else {
-            canvasWidthField.text = ""
-            canvasHeightField.text = ""
+            canvasField.text = ""
         }
         baselineSwitch.isOn = CfMotoTuning.forceBaseline
         staticPadSwitch.isOn = CfMotoTuning.staticPadEnabled
