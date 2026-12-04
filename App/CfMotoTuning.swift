@@ -114,9 +114,10 @@ enum CfMotoTuning {
         set { defaults.set(newValue, forKey: Key.staticPFrame) }
     }
 
-    /// Off by default: Main profile (auto level) for leaner compression; on pins Baseline 3.1.
+    /// On by default: Baseline 3.1 (the proven-safe profile); off selects Main profile (leaner,
+    /// but some dash decoders glitch on it). 默认开：与 1.0.82 一致，最稳。
     static var forceBaseline: Bool {
-        get { defaults.object(forKey: Key.baseline) as? Bool ?? false }
+        get { defaults.object(forKey: Key.baseline) as? Bool ?? true }
         set { defaults.set(newValue, forKey: Key.baseline) }
     }
 

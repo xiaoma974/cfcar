@@ -146,6 +146,8 @@ final class CfMotoEasyConnPanel {
             .action(scanTitle, icon: scanIcon, detail: { [weak self] in self?.scanText }) { [weak self] in
                 self?.runScan()
             },
+            .view(ipHintLabel()),
+            .view(contactHintLabel()),
             .action(CWL("端口测试（探测车机）"), icon: ("antenna.radiowaves.left.and.right", .systemGreen),
                     detail: { [weak self] in self?.probeText }) { [weak self] in
                 self?.runProbe()
@@ -180,7 +182,6 @@ final class CfMotoEasyConnPanel {
         ]
 
         let creditRows: [SettingsRow] = [
-            .view(ipHintLabel()),
             .view(sponsorHintLabel()),
             .externalLink(CWL("抖音（获取更新）"), icon: ("heart.fill", .systemRed), detail: CWL("关注修改者")) {
                 UIApplication.shared.open(Self.authorURL)
@@ -191,7 +192,6 @@ final class CfMotoEasyConnPanel {
             .externalLink(CWL("使用教程"), icon: ("book.fill", .systemBlue), detail: CWL("抖音视频")) {
                 UIApplication.shared.open(Self.tutorialURL)
             },
-            .view(contactHintLabel()),
         ]
 
         let connectionRows: [SettingsRow] = linkRows + optionalRows + logInfoRow + creditRows + logRows
@@ -452,8 +452,8 @@ final class CfMotoEasyConnPanel {
             .foregroundColor: UIColor.systemOrange
         ])
         let range = (full as NSString).range(of: warning)
-        attr.addAttribute(.font, value: UIFont.preferredFont(forTextStyle: .body), range: range)
-        attr.addAttribute(.foregroundColor, value: UIColor.systemRed, range: range)
+        attr.addAttribute(.font, value: UIFont.preferredFont(forTextStyle: .title3), range: range)
+        attr.addAttribute(.foregroundColor, value: UIColor.magenta, range: range)
         label.attributedText = attr
         return label
     }
@@ -470,8 +470,8 @@ final class CfMotoEasyConnPanel {
     private func contactHintLabel() -> UILabel {
         let label = UILabel()
         label.text = CWL("西安的车友使用有问题，可以私聊我，方便我来排查问题")
-        label.font = .preferredFont(forTextStyle: .title3)
-        label.textColor = .systemOrange
+        label.font = .preferredFont(forTextStyle: .title2)
+        label.textColor = .systemPink
         label.numberOfLines = 0
         return label
     }
