@@ -130,7 +130,7 @@ final class CfMotoEasyConnPanel {
         refreshInfoBox()
         refreshLogView()
         startLogTimer()
-        let connectionRows: [SettingsRow] = [
+        let linkRows: [SettingsRow] = [
             addressRow,
             .field(CWL("EasyConn 端口"), portField, placeholder: "10930"),
             .field(CWL("连不上自动停止（分钟，0 关）"), connectTimeoutField, placeholder: "5"),
@@ -145,7 +145,13 @@ final class CfMotoEasyConnPanel {
             .action(testPatternTitle, icon: testPatternIcon, detail: { [weak self] in self?.testPatternDetail }) { [weak self] in
                 self?.toggleTestPattern()
             },
-        ] + (handlebarRow.map { [$0] } ?? []) + (remoteKeypadRow.map { [$0] } ?? []) + (bsdRow.map { [$0] } ?? []) + [
+        ]
+
+        let optionalRows: [SettingsRow] = (handlebarRow.map { [$0] } ?? [])
+            + (remoteKeypadRow.map { [$0] } ?? [])
+            + (bsdRow.map { [$0] } ?? [])
+
+        let logRows: [SettingsRow] = [
             .view(infoBox),
             .view(logView),
             .action(CWL("浏览器打开实时日志"), icon: ("safari", .systemBlue),
@@ -164,7 +170,9 @@ final class CfMotoEasyConnPanel {
             },
         ]
 
-        let videoRows: [SettingsRow] = [
+        let connectionRows: [SettingsRow] = linkRows + optionalRows + logRows
+
+        let videoParamRows: [SettingsRow] = [
             .field(CWL("码率（Mbps）"), bitrateField, placeholder: "2.5"),
             .field(CWL("帧率上限（10–40）"), fpsField, placeholder: "20"),
             .field(CWL("关键帧间隔（秒）"), keyframeField, placeholder: "1.0"),
@@ -187,6 +195,9 @@ final class CfMotoEasyConnPanel {
             .action(CWL("恢复默认参数"), icon: ("arrow.counterclockwise", .systemGray), destructive: true) { [weak self] in
                 self?.restoreDefaults()
             },
+        ]
+
+        let videoHelpRows: [SettingsRow] = [
             .note(CWL("码率：越大越清晰，也越费流量。")),
             .note(CWL("帧率：每秒张数；车机不能触摸，20 帧足够，越高越糊。")),
             .note(CWL("关键帧间隔：多久发一张完整图；越短丢帧恢复越快、越费流量。")),
@@ -203,6 +214,8 @@ final class CfMotoEasyConnPanel {
             .note(CWL("全关键帧：每帧都是完整图，彻底消除撕裂，带宽约翻倍。")),
             .note(CWL("内容缩放：把 CarPlay 画面等比缩小并居中、四周留黑边，供圆形仪表屏避开边缘裁剪；编码尺寸不变。")),
         ]
+
+        let videoRows: [SettingsRow] = videoParamRows + videoHelpRows
 
         return [
             SettingsSection("春风 EasyConn（MotoPlay）",
