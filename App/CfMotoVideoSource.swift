@@ -1223,7 +1223,11 @@ final class CfMotoVideoSource: VideoFrameSource, @unchecked Sendable {
             return image
         }
         var buffer: CVPixelBuffer?
-        let status = CVPixelBufferCreate(kCFAllocatorDefault, width, height, kCVPixelFormatType_32BGRA,
+        // 关键：输出画布沿用源画面的像素格式（CarPlay 是 420v/420f YUV），而不是强制 32BGRA。
+        // 之前 YUV→BGRA→(编码器再转回YUV) 的往返引入了图标出现/消失时的色差；直接输出 YUV，
+        // 编码器拿到的是和原画面同格式的数据，色彩一致，且不增加 CPU（YUV 数据量还更小）。
+        let srcFormat = CVPixelBufferGetPixelFormatType(image)
+        let status = CVPixelBufferCreate(kCFAllocatorDefault, width, height, srcFormat,
                                          [kCVPixelBufferIOSurfacePropertiesKey: [:]] as CFDictionary, &buffer)
         guard status == kCVReturnSuccess, let buffer else {
             throw ConfigurationError("CFMOTO: cannot allocate \(width)x\(height) canvas (\(status))")
