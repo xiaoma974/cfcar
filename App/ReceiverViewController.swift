@@ -41,6 +41,8 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
     private var bsdLogLines: [String] = []
     private let bsdDataView = UITextView()
     private var lastBsdDataRefresh: TimeInterval = 0
+    /// ANCS「扫描手机」界面：雷达扫到的候选 iPhone/iPad 名。
+    private var bsdAncsDevices: [String] = []
     /// EasyConn：等车机报画布后再启动 CarPlay 的挂起动作（1.0.83 的 pendingCarPlayStart）。
     private var pendingCarPlayStart: (() -> Void)?
     private var carPlayStartDeadline: DispatchWorkItem?
@@ -1256,6 +1258,14 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
             let work = DispatchWorkItem { [weak self] in self?.receiver.setHandlebarToast(nil) }
             self.handlebarToastClearWorkItem = work
             DispatchQueue.main.asyncAfter(deadline: .now() + 3.0, execute: work)
+        }
+        bsdRadar.onAncsDevice = { [weak self] name in
+            guard let self else { return }
+            if !self.bsdAncsDevices.contains(name) {
+                self.bsdAncsDevices.append(name)
+                self.appendBsdLogLine("发现手机：\(name)")
+                self.reloadVisibleSettings()
+            }
         }
         bsdRadar.onConnection = { [weak self] state in
             guard let self else { return }
@@ -3513,6 +3523,7 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
         return page(CWL("BSD 盲区雷达")) { [unowned self] in
             [
                 self.bsdRadarToggleSection(),
+                self.bsdRadarAncsSection(),
                 self.bsdRadarDataSection(),
                 self.bsdRadarLogSection(),
             ]
@@ -3546,6 +3557,37 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
         }
         return SettingsSection(CWL("开关与连接"),
             footer: CWL("开启后自动扫描 BSD- 开头的蓝牙设备并连接第一个；意外断开每 2 秒自动重连。连接成功后，盲区预警色条会合成进 CarPlay 画面。"), rows)
+    }
+
+    private func bsdRadarAncsSection() -> SettingsSection {
+        var rows: [SettingsRow] = [
+            .action(CWL("扫描我的手机"), icon: ("iphone.radiowaves.left.and.right", .systemBlue)) { [weak self] in
+                guard let self else { return }
+                self.bsdAncsDevices.removeAll()
+                self.bsdRadar.requestAncsScan()
+                self.appendBsdLogLine("开始扫描手机…")
+                self.reloadVisibleSettings()
+            },
+            .action(CWL("取消扫描"), icon: ("xmark", .systemGray)) { [weak self] in
+                self?.bsdRadar.cancelAncsScan()
+                self?.appendBsdLogLine("已取消扫描手机")
+            },
+        ]
+        if bsdAncsDevices.isEmpty {
+            rows.append(.info(CWL("候选手机"), CWL("点「扫描我的手机」，周围的 iPhone/iPad 会列在这里")))
+        } else {
+            for name in bsdAncsDevices {
+                rows.append(.action(CWL(name), icon: ("iphone", .systemGreen),
+                                    detail: { CWL("点按连接这台手机") }) { [weak self] in
+                    guard let self else { return }
+                    self.bsdRadar.connectAncsDevice(name: name)
+                    self.appendBsdLogLine("请求连接手机：\(name)")
+                })
+            }
+        }
+        return SettingsSection(CWL("微信 · 连接手机"),
+            footer: CWL("让雷达连接你的 iPhone（ANCS），把微信消息转发到车机。先把 iPhone 停在「设置→蓝牙」页面再点扫描。"),
+            rows)
     }
 
     private func bsdRadarDataSection() -> SettingsSection {

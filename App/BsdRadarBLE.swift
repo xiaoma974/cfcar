@@ -75,6 +75,8 @@ final class BsdRadarBLE: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
     var onAttitude: ((Attitude) -> Void)?
     /// 每收到一条微信消息就回调一次（主线程）。
     var onMessage: ((Message) -> Void)?
+    /// 每扫描到一台 iPhone/iPad 就回调一次名字（主线程，供「扫描手机」界面点选）。
+    var onAncsDevice: ((String) -> Void)?
     /// 连接状态变化（主线程）。
     var onConnection: ((ConnectionState) -> Void)?
     /// 连接/扫描状态文案（主线程）。
@@ -88,6 +90,7 @@ final class BsdRadarBLE: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
         static let tracks = CBUUID(string: "8E7A0004-5C2D-4B7A-9F31-7D1B5D300001")
         static let attitude = CBUUID(string: "8E7A0008-5C2D-4B7A-9F31-7D1B5D300001")
         static let message = CBUUID(string: "8E7A0009-5C2D-4B7A-9F31-7D1B5D300001")
+        static let ancsCtrl = CBUUID(string: "8E7A000A-5C2D-4B7A-9F31-7D1B5D300001")
     }
 
     private let queue = DispatchQueue(label: "CarWithin.bsd.ble")
@@ -97,6 +100,7 @@ final class BsdRadarBLE: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
     private var tracksCharacteristic: CBCharacteristic?
     private var attitudeCharacteristic: CBCharacteristic?
     private var messageCharacteristic: CBCharacteristic?
+    private var ancsCtrlCharacteristic: CBCharacteristic?
     private var started = false
     private var connecting = false
     private var connected = false
@@ -137,10 +141,44 @@ final class BsdRadarBLE: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
             tracksCharacteristic = nil
             attitudeCharacteristic = nil
             messageCharacteristic = nil
+            ancsCtrlCharacteristic = nil
             pendingTracks = nil
             pendingMessage = nil
             lastWarning = Warning()
             deliverConnection(.idle)
+        }
+    }
+
+    /// 让雷达开始扫描周围 iPhone/iPad 并通过 onAncsDevice 上报（不自动连接）。
+    func requestAncsScan() {
+        queue.async { [self] in
+            guard let peripheral, let ancsCtrlCharacteristic else {
+                report("雷达未连接或不支持扫描手机")
+                return
+            }
+            peripheral.writeValue(Data([0x01]), for: ancsCtrlCharacteristic, type: .withResponse)
+        }
+    }
+
+    /// 让雷达连接指定名字的 iPhone（需先 requestAncsScan 上报过）。
+    func connectAncsDevice(name: String) {
+        queue.async { [self] in
+            guard let peripheral, let ancsCtrlCharacteristic else {
+                report("雷达未连接或不支持扫描手机")
+                return
+            }
+            guard let nameData = name.data(using: .utf8) else { return }
+            var command = Data([0x02])
+            command.append(nameData)
+            peripheral.writeValue(command, for: ancsCtrlCharacteristic, type: .withResponse)
+        }
+    }
+
+    /// 取消雷达的扫描手机。
+    func cancelAncsScan() {
+        queue.async { [self] in
+            guard let peripheral, let ancsCtrlCharacteristic else { return }
+            peripheral.writeValue(Data([0x03]), for: ancsCtrlCharacteristic, type: .withResponse)
         }
     }
 
@@ -204,6 +242,7 @@ final class BsdRadarBLE: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
         tracksCharacteristic = nil
         attitudeCharacteristic = nil
         messageCharacteristic = nil
+        ancsCtrlCharacteristic = nil
         pendingTracks = nil
         pendingMessage = nil
         deliverConnection(.failed)
@@ -224,7 +263,7 @@ final class BsdRadarBLE: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
             report("未找到 BSD 盲区雷达服务")
             return
         }
-        peripheral.discoverCharacteristics([UUIDs.status, UUIDs.tracks, UUIDs.attitude], for: service)
+        peripheral.discoverCharacteristics([UUIDs.status, UUIDs.tracks, UUIDs.attitude, UUIDs.message, UUIDs.ancsCtrl], for: service)
     }
 
     func peripheral(_ peripheral: CBPeripheral, didDiscoverCharacteristicsFor service: CBService, error: Error?) {
@@ -249,6 +288,10 @@ final class BsdRadarBLE: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
             messageCharacteristic = message
             peripheral.setNotifyValue(true, for: message)
         }
+        if let ancsCtrl = service.characteristics?.first(where: { $0.uuid == UUIDs.ancsCtrl }) {
+            ancsCtrlCharacteristic = ancsCtrl
+            peripheral.setNotifyValue(true, for: ancsCtrl)
+        }
         deliverConnection(.connected)
     }
 
@@ -270,7 +313,20 @@ final class BsdRadarBLE: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
             parseAttitude(data)
         } else if characteristic.uuid == UUIDs.message {
             parseMessage(data)
+        } else if characteristic.uuid == UUIDs.ancsCtrl {
+            parseAncsCtrl(data)
         }
+    }
+
+    /// ANCS 控制通知：[0]=0x81 [1]=名字长 [2..]=设备名。
+    private func parseAncsCtrl(_ data: Data) {
+        let bytes = [UInt8](data)
+        guard bytes.count >= 2, bytes[0] == 0x81 else { return }
+        let nameLen = Int(bytes[1])
+        guard bytes.count >= 2 + nameLen else { return }
+        guard let name = String(bytes: Array(bytes[2..<(2 + nameLen)]), encoding: .utf8), !name.isEmpty else { return }
+        let callback = onAncsDevice
+        DispatchQueue.main.async { callback?(name) }
     }
 
     private func parseStatus(_ data: Data) {
