@@ -1228,19 +1228,23 @@ final class CfMotoVideoSource: VideoFrameSource, @unchecked Sendable {
             return image
         }
         var buffer: CVPixelBuffer?
-        // 输出 BGRA：RGB 没有 YUV 的 video/full range 之分，避免 YUV 输出时范围不匹配导致整幅变白。
-        let status = CVPixelBufferCreate(kCFAllocatorDefault, width, height, kCVPixelFormatType_32BGRA,
+        // 输出和源同格式的 YUV，并复制源 buffer 的色彩附件（YCbCr 矩阵 / video range），
+        // 让 CIContext 按相同的范围写回。之前的 BGRA 往返会因范围假设不一致整幅发白发亮。
+        let srcFormat = CVPixelBufferGetPixelFormatType(image)
+        let status = CVPixelBufferCreate(kCFAllocatorDefault, width, height, srcFormat,
                                          [kCVPixelBufferIOSurfacePropertiesKey: [:]] as CFDictionary, &buffer)
         guard status == kCVReturnSuccess, let buffer else {
             throw ConfigurationError("CFMOTO: cannot allocate \(width)x\(height) canvas (\(status))")
         }
+        CVBufferPropagateAttachments(image, buffer)
+
         let source = CIImage(cvPixelBuffer: image)
         // 渲染输出沿用源画面的色彩空间。CarPlay 视频是 BT.709；若 buffer 缺色彩空间附件
         // 导致 colorSpace 为 nil，显式回退到 BT.709，而不是 DeviceRGB(sRGB)，避免轻微色偏。
         let outputColorSpace = source.colorSpace
             ?? CGColorSpace(name: CGColorSpace.itur_709)
             ?? CGColorSpaceCreateDeviceRGB()
-        // 把 CarPlay 画面等比缩到内容尺寸，再居中放到画布（四周黑边）。只做缩放/平移，不合成。
+        // 把 CarPlay 画面等比缩到内容尺寸，再居中放到画布（四周黑边）。
         let sourceW = source.extent.width
         let sourceH = source.extent.height
         let fit = min(CGFloat(contentW) / sourceW, CGFloat(contentH) / sourceH)
@@ -1249,46 +1253,41 @@ final class CfMotoVideoSource: VideoFrameSource, @unchecked Sendable {
             .transformed(by: CGAffineTransform(
                 translationX: (CGFloat(width) - sourceW * fit) / 2,
                 y: (CGFloat(height) - sourceH * fit) / 2))
-        context.render(placed, to: buffer, bounds: CGRect(x: 0, y: 0, width: width, height: height),
-                       colorSpace: outputColorSpace)
-
-        // 图标改用 Core Graphics 直接画到 BGRA 画布（display space 混合），绕开 Core Image
-        // composited 在 linear 工作空间里的 gamma 往返——那才是图标出现/消失时整幅变色的来源。
-        if activeOverlay != nil || activeToast != nil {
-            CVPixelBufferLockBaseAddress(buffer, [])
-            defer { CVPixelBufferUnlockBaseAddress(buffer, []) }
-            guard let base = CVPixelBufferGetBaseAddress(buffer) else { return buffer }
-            let bitmap = CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue
-            guard let cg = CGContext(data: base, width: width, height: height, bitsPerComponent: 8,
-                                     bytesPerRow: CVPixelBufferGetBytesPerRow(buffer),
-                                     space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: bitmap) else { return buffer }
-            // UIKit/CGImage 原点在左上，CVPixelBuffer 的 CGContext 原点在左下：翻转一次。
-            cg.translateBy(x: 0, y: CGFloat(height))
-            cg.scaleBy(x: 1, y: -1)
-
-            let pw = sourceW * fit          // 缩放后 CarPlay 画面宽
-            let ph = sourceH * fit          // 缩放后 CarPlay 画面高
-            let px = (CGFloat(width) - pw) / 2   // 画面左缘
-            let py = (CGFloat(height) - ph) / 2  // 画面顶缘（翻转后 y 向下）
-
-            if let overlay = activeOverlay {
-                let margin = max(6, CGFloat(width) * 0.01)
-                let ow = CGFloat(width) - margin * 2
-                let oScale = ow / max(1, CGFloat(overlay.width))
-                let oh = CGFloat(overlay.height) * oScale
-                cg.draw(overlay, in: CGRect(x: margin, y: margin, width: ow, height: oh))
-            }
-            if let toast = activeToast {
-                let targetH = pw * 0.10
-                let tScale = targetH / max(1, CGFloat(toast.height))
-                let tw = CGFloat(toast.width) * tScale
-                let tMargin = targetH * 0.15
-                let tx = px + pw - tMargin - tw
-                let ty = py + (ph - targetH) / 2
-                cg.draw(toast, in: CGRect(x: tx, y: ty, width: tw, height: targetH))
-            }
+        let bounds = CGRect(x: 0, y: 0, width: width, height: height)
+        var canvas: CIImage = placed
+        if let overlay = activeOverlay {
+            canvas = Self.composite(CIImage(cgImage: overlay), over: canvas, in: bounds)
         }
+        if let toast = activeToast {
+            canvas = Self.compositeRightCenter(CIImage(cgImage: toast), over: canvas, in: placed.extent)
+        }
+        context.render(canvas, to: buffer, bounds: bounds,
+                       colorSpace: outputColorSpace)
         return buffer
+    }
+
+    /// 把 BSD 姿态 + 盲区条放到画布顶部（CIImage 左下原点，y 大 = 画面顶部），铺满宽留边距。
+    private static func composite(_ overlay: CIImage, over canvas: CIImage, in bounds: CGRect) -> CIImage {
+        let margin = max(6, bounds.width * 0.01)
+        let overlayWidth = bounds.width - margin * 2
+        let scale = overlayWidth / max(1, overlay.extent.width)
+        let scaled = overlay.transformed(by: CGAffineTransform(scaleX: scale, y: scale))
+        let positioned = scaled.transformed(by: CGAffineTransform(
+            translationX: (bounds.midX - scaled.extent.width / 2) - scaled.extent.minX,
+            y: (bounds.height - margin - scaled.extent.height) - scaled.extent.minY))
+        return positioned.composited(over: canvas).cropped(to: bounds)
+    }
+
+    /// 把车把动作图标放到 CarPlay 画面右边垂直居中的位置（CIImage 左下原点，y 大 = 画面顶部）。
+    private static func compositeRightCenter(_ toast: CIImage, over canvas: CIImage, in carplayRect: CGRect) -> CIImage {
+        let targetHeight = carplayRect.width * 0.10
+        let scale = targetHeight / max(1, toast.extent.height)
+        let scaled = toast.transformed(by: CGAffineTransform(scaleX: scale, y: scale))
+        let margin = targetHeight * 0.15
+        let positioned = scaled.transformed(by: CGAffineTransform(
+            translationX: (carplayRect.maxX - margin - scaled.extent.width) - scaled.extent.minX,
+            y: (carplayRect.midY - scaled.extent.height / 2) - scaled.extent.minY))
+        return positioned.composited(over: canvas)
     }
 }
 /// Carries one decoder output from VideoToolbox's callback thread back to the caller.
