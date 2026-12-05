@@ -249,8 +249,8 @@ final class HandlebarProbe: @unchecked Sendable {
     /// 注意步进大小随音量区间变化（低位一档 2 格、高位一档 1 格），不能拿步进当双击信号。
     private func handleVolume(direction: Int) {
         let now = Date()
-        // 分隔线：每次真实按键的日志块从这里开始，方便区分多次按键。
-        onLog?("──────── 按键 \(direction > 0 ? "▲" : "▼") ────────")
+        // 分隔线：每次真实按键的日志块从这里开始，前面留空行，方便区分多次按键。
+        onLog?("\n──────── 按键 \(direction > 0 ? "▲" : "▼") ────────")
 
         // 三击改音量开启：独立检测三击，不干预单击/双击的正常判定。
         // 三击窗口内同方向第 3 次按下即触发，消耗这次按下，不再走单击/双击。
@@ -365,33 +365,39 @@ final class HandlebarProbe: @unchecked Sendable {
     /// 按用户选择的模式写音量，成功后只打一行结果。
     private func writeVolume(target: Float, attempt: Int) {
         let percent = Int(target * 100)
+        // 音量已经到位（差异 < 0.5%）：跳过写入，只记一条到位日志，避免无变化时 KVO 静默。
+        let current = AVAudioSession.sharedInstance().outputVolume
+        if abs(current - target) < 0.005 {
+            onLog?("目标已到位（音量 \(Int(current * 100))% = 目标 \(percent)%）")
+            return
+        }
         switch VolumeRestore.selected {
         case .auto:
             if setSystemVolume(target) {
-                onLog?("已写入音量 \(percent)%（私有 API）\n"); return
+                onLog?("已写入音量 \(percent)%（私有 API）"); return
             }
             if commitMPVolumeSlider(target) {
-                onLog?("已写入音量 \(percent)%（MPVolumeSlider）\n"); return
+                onLog?("已写入音量 \(percent)%（MPVolumeSlider）"); return
             }
             if commitMPVolumeView(target) {
-                onLog?("已写入音量 \(percent)%（MPVolumeView）\n"); return
+                onLog?("已写入音量 \(percent)%（MPVolumeView）"); return
             }
             retryOrFail(target, attempt)
         case .privateAPI:
             if setSystemVolume(target) {
-                onLog?("已写入音量 \(percent)%（私有 API）\n")
+                onLog?("已写入音量 \(percent)%（私有 API）")
             } else {
                 retryOrFail(target, attempt)
             }
         case .mpVolumeSlider:
             if commitMPVolumeSlider(target) {
-                onLog?("已写入音量 \(percent)%（MPVolumeSlider）\n")
+                onLog?("已写入音量 \(percent)%（MPVolumeSlider）")
             } else {
                 retryOrFail(target, attempt)
             }
         case .mpVolumeView:
             if commitMPVolumeView(target) {
-                onLog?("已写入音量 \(percent)%（MPVolumeView）\n")
+                onLog?("已写入音量 \(percent)%（MPVolumeView）")
             } else {
                 retryOrFail(target, attempt)
             }
@@ -405,7 +411,7 @@ final class HandlebarProbe: @unchecked Sendable {
                 self?.writeVolume(target: target, attempt: attempt + 1)
             }
         } else {
-            onLog?("拨回失败（\(VolumeRestore.selected.title)）\n")
+            onLog?("拨回失败（\(VolumeRestore.selected.title)）")
         }
     }
 

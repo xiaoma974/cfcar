@@ -3469,7 +3469,12 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
         let formatter = DateFormatter()
         formatter.dateFormat = "HH:mm:ss.SSS"
         let stamp = formatter.string(from: Date())
-        handlebarLines.append("\(stamp)  \(line)")
+        if line.hasPrefix("\n") {
+            handlebarLines.append("")
+            handlebarLines.append("\(stamp)  \(String(line.dropFirst()))")
+        } else {
+            handlebarLines.append("\(stamp)  \(line)")
+        }
         if handlebarLines.count > 120 { handlebarLines.removeFirst(handlebarLines.count - 120) }
         if handlebarLogView.window != nil {
             handlebarLogView.text = handlebarLines.joined(separator: "\n")
