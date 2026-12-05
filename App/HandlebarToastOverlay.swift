@@ -66,4 +66,53 @@ final class HandlebarToastOverlay {
             (text as NSString).draw(in: textRect, withAttributes: attrs)
         }.cgImage
     }
+
+    /// 微信消息：横向药丸，左边橙色气泡图标，右边「发送者（橙色加粗）+ 正文（白色）」，超长截断。
+    static func renderMessage(title: String, body: String) -> CGImage? {
+        guard !body.isEmpty else { return nil }
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        format.opaque = false
+
+        let height: CGFloat = 160
+        let iconSide: CGFloat = 96
+        let paddingX: CGFloat = 28
+        let gap: CGFloat = 12
+        let maxTextWidth: CGFloat = 900
+        let titleFont = UIFont.systemFont(ofSize: 52, weight: .bold)
+        let bodyFont = UIFont.systemFont(ofSize: 52, weight: .regular)
+
+        let fullText = title.isEmpty ? body : (title + "  " + body)
+        let fullSize = (fullText as NSString).size(withAttributes: [.font: titleFont])
+        let textWidth = min(fullSize.width, maxTextWidth)
+        let width = paddingX + iconSide + gap + textWidth + paddingX
+
+        return UIGraphicsImageRenderer(size: CGSize(width: width, height: height), format: format).image { _ in
+            let background = CGRect(x: 0, y: 0, width: width, height: height)
+            UIColor.black.withAlphaComponent(0.6).setFill()
+            UIBezierPath(roundedRect: background, cornerRadius: height * 0.5).fill()
+
+            let iconRect = CGRect(x: paddingX, y: (height - iconSide) / 2, width: iconSide, height: iconSide)
+            let config = UIImage.SymbolConfiguration(pointSize: iconSide, weight: .bold)
+            UIImage(systemName: "bubble.left.fill")?
+                .withConfiguration(config)
+                .withTintColor(.systemOrange, renderingMode: .alwaysOriginal)
+                .draw(in: iconRect)
+
+            let textRect = CGRect(x: paddingX + iconSide + gap, y: (height - fullSize.height) / 2,
+                                  width: textWidth, height: fullSize.height)
+            let attrs = NSMutableAttributedString()
+            if !title.isEmpty {
+                attrs.append(NSAttributedString(string: title + "  ",
+                                                attributes: [.font: titleFont, .foregroundColor: UIColor.systemOrange]))
+            }
+            attrs.append(NSAttributedString(string: body,
+                                            attributes: [.font: bodyFont, .foregroundColor: UIColor.white]))
+            let paragraph = NSMutableParagraphStyle()
+            paragraph.lineBreakMode = .byTruncatingTail
+            attrs.addAttribute(.paragraphStyle, value: paragraph,
+                               range: NSRange(location: 0, length: attrs.length))
+            attrs.draw(in: textRect)
+        }.cgImage
+    }
 }

@@ -1247,6 +1247,16 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
         bsdRadar.onData = { [weak self] line in
             self?.appendBsdLogLine("收 " + line)
         }
+        bsdRadar.onMessage = { [weak self] message in
+            guard let self else { return }
+            self.appendBsdLogLine("微信 \(message.title)：\(message.body)")
+            guard let image = HandlebarToastOverlay.renderMessage(title: message.title, body: message.body) else { return }
+            self.receiver.setHandlebarToast(image)
+            self.handlebarToastClearWorkItem?.cancel()
+            let work = DispatchWorkItem { [weak self] in self?.receiver.setHandlebarToast(nil) }
+            self.handlebarToastClearWorkItem = work
+            DispatchQueue.main.asyncAfter(deadline: .now() + 3.0, execute: work)
+        }
         bsdRadar.onConnection = { [weak self] state in
             guard let self else { return }
             self.bsdConnectionState = state

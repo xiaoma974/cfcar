@@ -48,6 +48,12 @@ final class BsdRadarBLE: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
         var gzDps = 0.0
     }
 
+    /// 微信消息（message 特征，雷达通过 ANCS 从 iPhone 拿到后转发）。
+    struct Message {
+        var title = ""   // 发送者 / 群名
+        var body = ""    // 消息正文
+    }
+
     /// BLE 连接状态（供春风 EasyConn 设置面板显示连接成功/失败提醒）。
     enum ConnectionState {
         case idle
@@ -67,6 +73,8 @@ final class BsdRadarBLE: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
     var onWarning: ((Warning) -> Void)?
     /// 每收到一次 attitude 通知就回调一次（主线程，20Hz）。
     var onAttitude: ((Attitude) -> Void)?
+    /// 每收到一条微信消息就回调一次（主线程）。
+    var onMessage: ((Message) -> Void)?
     /// 连接状态变化（主线程）。
     var onConnection: ((ConnectionState) -> Void)?
     /// 连接/扫描状态文案（主线程）。
@@ -79,6 +87,7 @@ final class BsdRadarBLE: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
         static let status = CBUUID(string: "8E7A0003-5C2D-4B7A-9F31-7D1B5D300001")
         static let tracks = CBUUID(string: "8E7A0004-5C2D-4B7A-9F31-7D1B5D300001")
         static let attitude = CBUUID(string: "8E7A0008-5C2D-4B7A-9F31-7D1B5D300001")
+        static let message = CBUUID(string: "8E7A0009-5C2D-4B7A-9F31-7D1B5D300001")
     }
 
     private let queue = DispatchQueue(label: "CarWithin.bsd.ble")
@@ -87,11 +96,14 @@ final class BsdRadarBLE: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
     private var statusCharacteristic: CBCharacteristic?
     private var tracksCharacteristic: CBCharacteristic?
     private var attitudeCharacteristic: CBCharacteristic?
+    private var messageCharacteristic: CBCharacteristic?
     private var started = false
     private var connecting = false
     private var connected = false
     /// Tracks 按 sequence 重组的分包缓冲。
     private var pendingTracks: (sequence: UInt8, parts: [UInt8: Data])?
+    /// Message 按 sequence 重组的分包缓冲。
+    private var pendingMessage: (sequence: UInt8, parts: [UInt8: Data])?
     private var lastWarning = Warning()
 
     override init() {
@@ -124,7 +136,9 @@ final class BsdRadarBLE: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
             statusCharacteristic = nil
             tracksCharacteristic = nil
             attitudeCharacteristic = nil
+            messageCharacteristic = nil
             pendingTracks = nil
+            pendingMessage = nil
             lastWarning = Warning()
             deliverConnection(.idle)
         }
@@ -189,7 +203,9 @@ final class BsdRadarBLE: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
         statusCharacteristic = nil
         tracksCharacteristic = nil
         attitudeCharacteristic = nil
+        messageCharacteristic = nil
         pendingTracks = nil
+        pendingMessage = nil
         deliverConnection(.failed)
         report("BSD 雷达已断开，自动重连中…")
         self.peripheral = nil
@@ -229,6 +245,10 @@ final class BsdRadarBLE: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
         } else {
             report("已订阅 BSD 雷达预警（状态 + 轨迹）；固件无姿态特征")
         }
+        if let message = service.characteristics?.first(where: { $0.uuid == UUIDs.message }) {
+            messageCharacteristic = message
+            peripheral.setNotifyValue(true, for: message)
+        }
         deliverConnection(.connected)
     }
 
@@ -248,6 +268,8 @@ final class BsdRadarBLE: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
             parseTracks(data)
         } else if characteristic.uuid == UUIDs.attitude {
             parseAttitude(data)
+        } else if characteristic.uuid == UUIDs.message {
+            parseMessage(data)
         }
     }
 
@@ -333,6 +355,48 @@ final class BsdRadarBLE: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
         attitude.gyDps = i16(13) / 100.0
         attitude.gzDps = i16(15) / 100.0
         deliverAttitude(attitude)
+    }
+
+    /// 微信消息分包重组：包格式 [0]=版本 [1]=序列 [2]=分包序 [3]=总包数 [4]=本包长 [5..]=数据。
+    /// 重组后 payload：[0]=标题长 [1..2]=正文长(LE) [3..]=标题 [..]=正文。
+    private func parseMessage(_ data: Data) {
+        guard data.count >= 5 else { return }
+        deliverData("MSG", data)
+        let bytes = [UInt8](data)
+        guard bytes[0] == 2 else { return }   // BLE 协议版本
+        let sequence = bytes[1]
+        let part = bytes[2]
+        let totalParts = bytes[3]
+
+        var payload = Data(data.dropFirst(5))
+        if totalParts > 1 {
+            if pendingMessage?.sequence != sequence || pendingMessage == nil {
+                pendingMessage = (sequence, [:])
+            }
+            pendingMessage?.parts[part] = payload
+            guard let pending = pendingMessage, pending.parts.count == Int(totalParts) else { return }
+            pendingMessage = nil
+            payload = Data()
+            for index in 0..<Int(totalParts) {
+                if let chunk = pending.parts[UInt8(index)] { payload.append(chunk) }
+            }
+        } else {
+            pendingMessage = nil
+        }
+
+        let p = [UInt8](payload)
+        guard p.count >= 3 else { return }
+        let titleLen = Int(p[0])
+        let bodyLen = Int(p[1]) | (Int(p[2]) << 8)
+        guard p.count >= 3 + titleLen else { return }
+        let title = String(bytes: Array(p[3..<(3 + titleLen)]), encoding: .utf8) ?? ""
+        let bodyEnd = min(p.count, 3 + titleLen + bodyLen)
+        let body = String(bytes: Array(p[(3 + titleLen)..<bodyEnd]), encoding: .utf8) ?? ""
+        var message = Message()
+        message.title = title
+        message.body = body
+        let callback = onMessage
+        DispatchQueue.main.async { callback?(message) }
     }
 
     private func deliverAttitude(_ attitude: Attitude) {
