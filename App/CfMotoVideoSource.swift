@@ -78,10 +78,10 @@ final class CfMotoVideoSource: VideoFrameSource, @unchecked Sendable {
     /// the software renderer), which cost ~100 ms per pull when idle repeats re-scaled the same
     /// picture; do it once per new picture instead.
     private var fittedBuffer: CVPixelBuffer?
-    /// BSD 盲区雷达叠加图（透明底），在 letterbox 缩放后 composited 进画布。nil 表示不叠加。
-    private var overlay: CIImage?
-    /// 车把按键映射动作的叠加提示（透明底），合成在画面中间。nil 表示不叠加。
-    private var toastOverlay: CIImage?
+    /// BSD 盲区雷达叠加图（透明底），在 letterbox 缩放后画进画布。nil 表示不叠加。
+    private var overlay: CGImage?
+    /// 车把按键映射动作的叠加提示（透明底），画在画面右边垂直居中。nil 表示不叠加。
+    private var toastOverlay: CGImage?
     /// Last keyframe access unit, resent when a pull finds nothing new: no encoding, and a dash
     /// that lost its reference frames can always resume on it.
     private var lastKeyframeAU: Data?
@@ -323,11 +323,10 @@ final class CfMotoVideoSource: VideoFrameSource, @unchecked Sendable {
         log?("CFMOTO 画面参数已应用：\(CfMotoTuning.fullSummary)（编码器已重建）")
     }
 
-    /// 设置 BSD 盲区雷达叠加图（透明底 CGImage，nil 清除）。下一次画面 letterbox 时合成进去。
+    /// 设置 BSD 盲区雷达叠加图（透明底 CGImage，nil 清除）。下一次画面 letterbox 时画进去。
     func setOverlay(_ image: CGImage?) {
-        let newOverlay = image.map { CIImage(cgImage: $0) }
         lock.lock()
-        overlay = newOverlay
+        overlay = image
         let latest = latestImage
         let currentCanvas = canvas
         lock.unlock()
@@ -347,11 +346,10 @@ final class CfMotoVideoSource: VideoFrameSource, @unchecked Sendable {
         }
     }
 
-    /// 设置车把按键动作提示（透明底 CGImage，nil 清除）。下次画面 letterbox 时合成进画面中间。
+    /// 设置车把按键动作提示（透明底 CGImage，nil 清除）。下次画面 letterbox 时画进画面右侧。
     func setToastOverlay(_ image: CGImage?) {
-        let newToast = image.map { CIImage(cgImage: $0) }
         lock.lock()
-        toastOverlay = newToast
+        toastOverlay = image
         let latest = latestImage
         let currentCanvas = canvas
         lock.unlock()
@@ -1230,11 +1228,8 @@ final class CfMotoVideoSource: VideoFrameSource, @unchecked Sendable {
             return image
         }
         var buffer: CVPixelBuffer?
-        // 关键：输出画布沿用源画面的像素格式（CarPlay 是 420v/420f YUV），而不是强制 32BGRA。
-        // 之前 YUV→BGRA→(编码器再转回YUV) 的往返引入了图标出现/消失时的色差；直接输出 YUV，
-        // 编码器拿到的是和原画面同格式的数据，色彩一致，且不增加 CPU（YUV 数据量还更小）。
-        let srcFormat = CVPixelBufferGetPixelFormatType(image)
-        let status = CVPixelBufferCreate(kCFAllocatorDefault, width, height, srcFormat,
+        // 输出 BGRA：RGB 没有 YUV 的 video/full range 之分，避免 YUV 输出时范围不匹配导致整幅变白。
+        let status = CVPixelBufferCreate(kCFAllocatorDefault, width, height, kCVPixelFormatType_32BGRA,
                                          [kCVPixelBufferIOSurfacePropertiesKey: [:]] as CFDictionary, &buffer)
         guard status == kCVReturnSuccess, let buffer else {
             throw ConfigurationError("CFMOTO: cannot allocate \(width)x\(height) canvas (\(status))")
@@ -1245,52 +1240,55 @@ final class CfMotoVideoSource: VideoFrameSource, @unchecked Sendable {
         let outputColorSpace = source.colorSpace
             ?? CGColorSpace(name: CGColorSpace.itur_709)
             ?? CGColorSpaceCreateDeviceRGB()
-        // 把 CarPlay 画面等比缩到内容尺寸，再居中放到画布（四周黑边）。
-        let fit = min(CGFloat(contentW) / source.extent.width, CGFloat(contentH) / source.extent.height)
-        let scaled = source.transformed(by: CGAffineTransform(scaleX: fit, y: fit))
-        let placed = scaled.transformed(by: CGAffineTransform(
-            translationX: (CGFloat(width) - scaled.extent.width) / 2,
-            y: (CGFloat(height) - scaled.extent.height) / 2))
-        let bounds = CGRect(x: 0, y: 0, width: width, height: height)
-        var canvas: CIImage
-        if let activeOverlay {
-            canvas = Self.composite(activeOverlay, over: placed, in: bounds)
-        } else {
-            canvas = placed
-        }
-        if let activeToast {
-            canvas = Self.compositeRightCenter(activeToast, over: canvas, in: placed.extent)
-        }
-        context.render(canvas, to: buffer, bounds: bounds,
+        // 把 CarPlay 画面等比缩到内容尺寸，再居中放到画布（四周黑边）。只做缩放/平移，不合成。
+        let sourceW = source.extent.width
+        let sourceH = source.extent.height
+        let fit = min(CGFloat(contentW) / sourceW, CGFloat(contentH) / sourceH)
+        let placed = source
+            .transformed(by: CGAffineTransform(scaleX: fit, y: fit))
+            .transformed(by: CGAffineTransform(
+                translationX: (CGFloat(width) - sourceW * fit) / 2,
+                y: (CGFloat(height) - sourceH * fit) / 2))
+        context.render(placed, to: buffer, bounds: CGRect(x: 0, y: 0, width: width, height: height),
                        colorSpace: outputColorSpace)
+
+        // 图标改用 Core Graphics 直接画到 BGRA 画布（display space 混合），绕开 Core Image
+        // composited 在 linear 工作空间里的 gamma 往返——那才是图标出现/消失时整幅变色的来源。
+        if activeOverlay != nil || activeToast != nil {
+            CVPixelBufferLockBaseAddress(buffer, [])
+            defer { CVPixelBufferUnlockBaseAddress(buffer, []) }
+            guard let base = CVPixelBufferGetBaseAddress(buffer) else { return buffer }
+            let bitmap = CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue
+            guard let cg = CGContext(data: base, width: width, height: height, bitsPerComponent: 8,
+                                     bytesPerRow: CVPixelBufferGetBytesPerRow(buffer),
+                                     space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: bitmap) else { return buffer }
+            // UIKit/CGImage 原点在左上，CVPixelBuffer 的 CGContext 原点在左下：翻转一次。
+            cg.translateBy(x: 0, y: CGFloat(height))
+            cg.scaleBy(x: 1, y: -1)
+
+            let pw = sourceW * fit          // 缩放后 CarPlay 画面宽
+            let ph = sourceH * fit          // 缩放后 CarPlay 画面高
+            let px = (CGFloat(width) - pw) / 2   // 画面左缘
+            let py = (CGFloat(height) - ph) / 2  // 画面顶缘（翻转后 y 向下）
+
+            if let overlay = activeOverlay {
+                let margin = max(6, CGFloat(width) * 0.01)
+                let ow = CGFloat(width) - margin * 2
+                let oScale = ow / max(1, CGFloat(overlay.width))
+                let oh = CGFloat(overlay.height) * oScale
+                cg.draw(overlay, in: CGRect(x: margin, y: margin, width: ow, height: oh))
+            }
+            if let toast = activeToast {
+                let targetH = pw * 0.10
+                let tScale = targetH / max(1, CGFloat(toast.height))
+                let tw = CGFloat(toast.width) * tScale
+                let tMargin = targetH * 0.15
+                let tx = px + pw - tMargin - tw
+                let ty = py + (ph - targetH) / 2
+                cg.draw(toast, in: CGRect(x: tx, y: ty, width: tw, height: targetH))
+            }
+        }
         return buffer
-    }
-
-    /// 把 BSD 姿态 + 盲区条放到画布顶部（CIImage 左下原点，y 大 = 画面顶部），铺满宽留边距。
-    private static func composite(_ overlay: CIImage, over canvas: CIImage, in bounds: CGRect) -> CIImage {
-        let margin = max(6, bounds.width * 0.01)
-        let overlayWidth = bounds.width - margin * 2
-        let scale = overlayWidth / max(1, overlay.extent.width)
-        let scaled = overlay.transformed(by: CGAffineTransform(scaleX: scale, y: scale))
-        let positioned = scaled.transformed(by: CGAffineTransform(
-            translationX: (bounds.midX - scaled.extent.width / 2) - scaled.extent.minX,
-            y: (bounds.height - margin - scaled.extent.height) - scaled.extent.minY))
-        return positioned.composited(over: canvas).cropped(to: bounds)
-    }
-
-    /// 把车把动作图标放到 CarPlay 画面右边垂直居中的位置（CIImage 左下原点，y 大 = 画面顶部）。
-    /// `carplayRect` 是缩放居中后 CarPlay 画面的实际矩形。按「高度」等比缩到画面宽的 10%，
-    /// 所以方块图标和带数字的音量药丸高度一致、样式统一（药丸只是更宽）。
-    /// 无论 contentScale / 自定义画布怎么调，都贴在画面右边居中，不会落进黑边。
-    private static func compositeRightCenter(_ toast: CIImage, over canvas: CIImage, in carplayRect: CGRect) -> CIImage {
-        let targetHeight = carplayRect.width * 0.10
-        let scale = targetHeight / max(1, toast.extent.height)
-        let scaled = toast.transformed(by: CGAffineTransform(scaleX: scale, y: scale))
-        let margin = targetHeight * 0.15
-        let positioned = scaled.transformed(by: CGAffineTransform(
-            translationX: (carplayRect.maxX - margin - scaled.extent.width) - scaled.extent.minX,
-            y: (carplayRect.midY - scaled.extent.height / 2) - scaled.extent.minY))
-        return positioned.composited(over: canvas)
     }
 }
 /// Carries one decoder output from VideoToolbox's callback thread back to the caller.
