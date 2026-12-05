@@ -77,6 +77,23 @@ enum HandlebarAction: String, CaseIterable, Codable {
         }
     }
 
+    /// 画面叠加提示用的 SF Symbol 图标名。
+    var icon: String {
+        switch self {
+        case .none: return ""
+        case .knobPrevious: return "arrow.up"
+        case .knobNext: return "arrow.down"
+        case .select: return "checkmark.circle.fill"
+        case .back: return "chevron.left"
+        case .home: return "house.fill"
+        case .playPause: return "playpause.fill"
+        case .next: return "forward.fill"
+        case .previous: return "backward.fill"
+        case .siri: return "waveform"
+        case .hookSwitch: return "phone.fill"
+        }
+    }
+
     var control: CarPlayControl? {
         CarPlayControl(rawValue: rawValue)
     }

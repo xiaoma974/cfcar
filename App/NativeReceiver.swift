@@ -143,6 +143,13 @@ final class NativeReceiver {
         }
     }
 
+    /// 车把按键动作提示叠加图：进春风 EasyConn 的视频源（合成到 CarPlay 画面中间）。
+    func setHandlebarToast(_ image: CGImage?) {
+        queue.async { [weak self] in
+            self?.cfmotoEasyConn.setToastOverlay(image)
+        }
+    }
+
     /// 手动重置 ZXMOTO EYLink 链路（设置页「重置 EYLink 连接」按钮）。
     func reconnectEylinkLink() {
         eylink.reconnectNow()

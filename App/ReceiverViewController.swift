@@ -62,6 +62,7 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
     private let handlebarEchoThresholdField = UITextField()
     private let handlebarTargetVolumeSlider = UISlider()
     private let handlebarTargetVolumeLabel = UILabel()
+    private var handlebarToastClearWorkItem: DispatchWorkItem?
     private let remoteKeypad = RemoteKeypadBLE()
     private let remoteKeypadLogView = UITextView()
     private var remoteKeypadLogLines: [String] = []
@@ -1328,6 +1329,16 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
             }
         }
         handlebarProbe.onControl = { [weak self] control in self?.receiver.press(control) }
+        handlebarProbe.onHandlebarAction = { [weak self] symbolName in
+            guard let self, let image = HandlebarToastOverlay.render(symbolName: symbolName) else { return }
+            self.receiver.setHandlebarToast(image)
+            self.handlebarToastClearWorkItem?.cancel()
+            let work = DispatchWorkItem { [weak self] in
+                self?.receiver.setHandlebarToast(nil)
+            }
+            self.handlebarToastClearWorkItem = work
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5, execute: work)
+        }
         handlebarProbe.onTargetVolumeChanged = { [weak self] value in
             DispatchQueue.main.async {
                 guard let self else { return }

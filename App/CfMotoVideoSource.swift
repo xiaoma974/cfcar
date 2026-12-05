@@ -73,6 +73,8 @@ final class CfMotoVideoSource: VideoFrameSource, @unchecked Sendable {
     private var fittedBuffer: CVPixelBuffer?
     /// BSD 盲区雷达叠加图（透明底），在 letterbox 缩放后 composited 进画布。nil 表示不叠加。
     private var overlay: CIImage?
+    /// 车把按键映射动作的叠加提示（透明底），合成在画面中间。nil 表示不叠加。
+    private var toastOverlay: CIImage?
     /// Last keyframe access unit, resent when a pull finds nothing new: no encoding, and a dash
     /// that lost its reference frames can always resume on it.
     private var lastKeyframeAU: Data?
@@ -325,6 +327,28 @@ final class CfMotoVideoSource: VideoFrameSource, @unchecked Sendable {
         if let latest, let currentCanvas {
             // 有画面就立即用新 overlay 重新合成并标记脏：静态画面（CarPlay 不产新帧）下
             // 盲区预警变化也必须刷新，否则拉帧会一直复用旧关键帧。
+            if let rebuilt = try? fitted(latest, width: currentCanvas.width, height: currentCanvas.height) {
+                lock.lock()
+                fittedBuffer = rebuilt
+                pictureDirty = true
+                lock.unlock()
+            }
+        } else {
+            lock.lock()
+            fittedBuffer = nil
+            lock.unlock()
+        }
+    }
+
+    /// 设置车把按键动作提示（透明底 CGImage，nil 清除）。下次画面 letterbox 时合成进画面中间。
+    func setToastOverlay(_ image: CGImage?) {
+        let newToast = image.map { CIImage(cgImage: $0) }
+        lock.lock()
+        toastOverlay = newToast
+        let latest = latestImage
+        let currentCanvas = canvas
+        lock.unlock()
+        if let latest, let currentCanvas {
             if let rebuilt = try? fitted(latest, width: currentCanvas.width, height: currentCanvas.height) {
                 lock.lock()
                 fittedBuffer = rebuilt
@@ -1191,8 +1215,9 @@ final class CfMotoVideoSource: VideoFrameSource, @unchecked Sendable {
         let contentW = max(16, (Int(Double(width) * scale) / 16) * 16)
         let contentH = max(16, (Int(Double(height) * scale) / 16) * 16)
         let activeOverlay = lock.withLock { overlay }
+        let activeToast = lock.withLock { toastOverlay }
         // 100% 且尺寸一致、也没有叠加图：直接用原画面，不做任何缩放（原行为）。
-        if scale >= 0.999, activeOverlay == nil,
+        if scale >= 0.999, activeOverlay == nil, activeToast == nil,
            CVPixelBufferGetWidth(image) == width, CVPixelBufferGetHeight(image) == height {
             return image
         }
@@ -1210,11 +1235,14 @@ final class CfMotoVideoSource: VideoFrameSource, @unchecked Sendable {
             translationX: (CGFloat(width) - scaled.extent.width) / 2,
             y: (CGFloat(height) - scaled.extent.height) / 2))
         let bounds = CGRect(x: 0, y: 0, width: width, height: height)
-        let canvas: CIImage
+        var canvas: CIImage
         if let activeOverlay {
             canvas = Self.composite(activeOverlay, over: placed, in: bounds)
         } else {
             canvas = placed
+        }
+        if let activeToast {
+            canvas = Self.compositeTopRight(activeToast, over: canvas, in: placed.extent)
         }
         context.render(canvas, to: buffer, bounds: bounds,
                        colorSpace: CGColorSpaceCreateDeviceRGB())
@@ -1231,6 +1259,20 @@ final class CfMotoVideoSource: VideoFrameSource, @unchecked Sendable {
             translationX: (bounds.midX - scaled.extent.width / 2) - scaled.extent.minX,
             y: (bounds.height - margin - scaled.extent.height) - scaled.extent.minY))
         return positioned.composited(over: canvas).cropped(to: bounds)
+    }
+
+    /// 把车把动作图标放到 CarPlay 画面右上角（CIImage 左下原点，y 大 = 画面顶部）。
+    /// `carplayRect` 是缩放居中后 CarPlay 画面的实际矩形，图标等比缩到画面宽的 6%，
+    /// 所以无论 contentScale / 自定义画布怎么调，都贴在画面右上角，不会落进黑边。
+    private static func compositeTopRight(_ toast: CIImage, over canvas: CIImage, in carplayRect: CGRect) -> CIImage {
+        let side = carplayRect.width * 0.06
+        let scale = side / max(1, toast.extent.width)
+        let scaled = toast.transformed(by: CGAffineTransform(scaleX: scale, y: scale))
+        let margin = side * 0.15
+        let positioned = scaled.transformed(by: CGAffineTransform(
+            translationX: (carplayRect.maxX - margin - scaled.extent.width) - scaled.extent.minX,
+            y: (carplayRect.maxY - margin - scaled.extent.height) - scaled.extent.minY))
+        return positioned.composited(over: canvas)
     }
 }
 /// Carries one decoder output from VideoToolbox's callback thread back to the caller.
