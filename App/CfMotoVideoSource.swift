@@ -1262,10 +1262,10 @@ final class CfMotoVideoSource: VideoFrameSource, @unchecked Sendable {
     }
 
     /// 把车把动作图标放到 CarPlay 画面右上角（CIImage 左下原点，y 大 = 画面顶部）。
-    /// `carplayRect` 是缩放居中后 CarPlay 画面的实际矩形，图标等比缩到画面宽的 6%，
+    /// `carplayRect` 是缩放居中后 CarPlay 画面的实际矩形，图标等比缩到画面宽的 10%，
     /// 所以无论 contentScale / 自定义画布怎么调，都贴在画面右上角，不会落进黑边。
     private static func compositeTopRight(_ toast: CIImage, over canvas: CIImage, in carplayRect: CGRect) -> CIImage {
-        let side = carplayRect.width * 0.06
+        let side = carplayRect.width * 0.10
         let scale = side / max(1, toast.extent.width)
         let scaled = toast.transformed(by: CGAffineTransform(scaleX: scale, y: scale))
         let margin = side * 0.15

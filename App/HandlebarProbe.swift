@@ -299,8 +299,8 @@ final class HandlebarProbe: @unchecked Sendable {
             guard let self else { return }
             self.lastArrow[d] = nil
             self.singleDelayTimers[d] = nil
-            // 单击判定结束，拨回一次。
-            self.restoreToTargetVolume()
+            // 单击判定结束，拨回一次。按下瞬间已经拨回，此处冗余，先屏蔽测试。
+            // self.restoreToTargetVolume()
             guard self.onControl != nil else { return }
             self.onLog?("双击窗口结束，无第二次 → 单击")
             self.fire(d > 0 ? .arrowUpShort : .arrowDownShort)

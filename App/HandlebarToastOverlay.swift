@@ -21,13 +21,13 @@ final class HandlebarToastOverlay {
             UIColor.black.withAlphaComponent(0.6).setFill()
             UIBezierPath(roundedRect: background, cornerRadius: side * 0.22).fill()
 
-            // 白色图标，占方块约 60%。
-            let iconSide = side * 0.6
+            // 橙色加粗图标，占方块约 62%，深底橙图更醒目。
+            let iconSide = side * 0.62
             let iconRect = CGRect(x: (side - iconSide) / 2, y: (side - iconSide) / 2,
                                   width: iconSide, height: iconSide)
-            let config = UIImage.SymbolConfiguration(pointSize: iconSide, weight: .semibold)
+            let config = UIImage.SymbolConfiguration(pointSize: iconSide, weight: .bold)
             symbol.withConfiguration(config)
-                .withTintColor(.white, renderingMode: .alwaysOriginal)
+                .withTintColor(.systemOrange, renderingMode: .alwaysOriginal)
                 .draw(in: iconRect)
         }.cgImage
     }
