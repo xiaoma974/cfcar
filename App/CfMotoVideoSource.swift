@@ -743,6 +743,7 @@ final class CfMotoVideoSource: VideoFrameSource, @unchecked Sendable {
             // the dash should see; re-encoding identical content risks a byte-identical P-frame.
             lock.lock()
             servedCount += 1; repeatedCount += 1
+            lastServedWasKeyframe = true
             noteServed(keyframe.count, keyframe: true)
             sequence &+= 1
             let seq = sequence
@@ -1242,7 +1243,7 @@ final class CfMotoVideoSource: VideoFrameSource, @unchecked Sendable {
             canvas = placed
         }
         if let activeToast {
-            canvas = Self.compositeTopRight(activeToast, over: canvas, in: placed.extent)
+            canvas = Self.compositeRightCenter(activeToast, over: canvas, in: placed.extent)
         }
         context.render(canvas, to: buffer, bounds: bounds,
                        colorSpace: CGColorSpaceCreateDeviceRGB())
@@ -1261,17 +1262,18 @@ final class CfMotoVideoSource: VideoFrameSource, @unchecked Sendable {
         return positioned.composited(over: canvas).cropped(to: bounds)
     }
 
-    /// 把车把动作图标放到 CarPlay 画面右上角（CIImage 左下原点，y 大 = 画面顶部）。
-    /// `carplayRect` 是缩放居中后 CarPlay 画面的实际矩形，图标等比缩到画面宽的 10%，
-    /// 所以无论 contentScale / 自定义画布怎么调，都贴在画面右上角，不会落进黑边。
-    private static func compositeTopRight(_ toast: CIImage, over canvas: CIImage, in carplayRect: CGRect) -> CIImage {
-        let side = carplayRect.width * 0.10
-        let scale = side / max(1, toast.extent.width)
+    /// 把车把动作图标放到 CarPlay 画面右边垂直居中的位置（CIImage 左下原点，y 大 = 画面顶部）。
+    /// `carplayRect` 是缩放居中后 CarPlay 画面的实际矩形。按「高度」等比缩到画面宽的 10%，
+    /// 所以方块图标和带数字的音量药丸高度一致、样式统一（药丸只是更宽）。
+    /// 无论 contentScale / 自定义画布怎么调，都贴在画面右边居中，不会落进黑边。
+    private static func compositeRightCenter(_ toast: CIImage, over canvas: CIImage, in carplayRect: CGRect) -> CIImage {
+        let targetHeight = carplayRect.width * 0.10
+        let scale = targetHeight / max(1, toast.extent.height)
         let scaled = toast.transformed(by: CGAffineTransform(scaleX: scale, y: scale))
-        let margin = side * 0.15
+        let margin = targetHeight * 0.15
         let positioned = scaled.transformed(by: CGAffineTransform(
             translationX: (carplayRect.maxX - margin - scaled.extent.width) - scaled.extent.minX,
-            y: (carplayRect.maxY - margin - scaled.extent.height) - scaled.extent.minY))
+            y: (carplayRect.midY - scaled.extent.height / 2) - scaled.extent.minY))
         return positioned.composited(over: canvas)
     }
 }
