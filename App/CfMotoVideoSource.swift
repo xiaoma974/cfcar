@@ -1229,10 +1229,11 @@ final class CfMotoVideoSource: VideoFrameSource, @unchecked Sendable {
             throw ConfigurationError("CFMOTO: cannot allocate \(width)x\(height) canvas (\(status))")
         }
         let source = CIImage(cvPixelBuffer: image)
-        // 渲染输出沿用源画面的色彩空间（BT.709 就按 BT.709 输出），避免 matchedToWorkingSpace
-        // 把 BT.709 先压到 linear 工作空间、再转回 sRGB 造成的整体变暗；叠加图标由 Core Image
-        // 自动匹配到源空间，只影响图标自身的细微色差，不影响整幅画面亮度。
-        let outputColorSpace = source.colorSpace ?? CGColorSpaceCreateDeviceRGB()
+        // 渲染输出沿用源画面的色彩空间。CarPlay 视频是 BT.709；若 buffer 缺色彩空间附件
+        // 导致 colorSpace 为 nil，显式回退到 BT.709，而不是 DeviceRGB(sRGB)，避免轻微色偏。
+        let outputColorSpace = source.colorSpace
+            ?? CGColorSpace(name: CGColorSpace.itur_709)
+            ?? CGColorSpaceCreateDeviceRGB()
         // 把 CarPlay 画面等比缩到内容尺寸，再居中放到画布（四周黑边）。
         let fit = min(CGFloat(contentW) / source.extent.width, CGFloat(contentH) / source.extent.height)
         let scaled = source.transformed(by: CGAffineTransform(scaleX: fit, y: fit))
