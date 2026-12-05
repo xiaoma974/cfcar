@@ -56,7 +56,14 @@ final class CfMotoVideoSource: VideoFrameSource, @unchecked Sendable {
     private let queue: FrameQueue
     private let work = DispatchQueue(label: "CarWithin.cfmoto.codec", qos: .userInitiated)
     private let lock = NSLock()
-    private let context = CIContext(options: [.useSoftwareRenderer: true, .cacheIntermediates: false])
+    // 工作色彩空间设为 BT.709（非线性显示空间）：CarPlay 画面是 BT.709，叠加图标合成时
+    // 若用默认的 linear sRGB 工作空间，画布会被 BT.709→linear→BT.709 往返一次（gamma 偏差导致
+    // 画面变白/变暗）。直接用 BT.709 做工作空间，画布零转换，图标由 Core Image 自动转进来。
+    private let context = CIContext(options: [
+        .useSoftwareRenderer: true,
+        .cacheIntermediates: false,
+        .workingColorSpace: CGColorSpace(name: CGColorSpace.itur_709)!
+    ])
 
     private var parameters = VideoParameterSets(codec: .h264)
     private var decoder: TailingH264Decoder?
@@ -1238,18 +1245,6 @@ final class CfMotoVideoSource: VideoFrameSource, @unchecked Sendable {
         let outputColorSpace = source.colorSpace
             ?? CGColorSpace(name: CGColorSpace.itur_709)
             ?? CGColorSpaceCreateDeviceRGB()
-        // 图标（BSD/车把提示）是 sRGB 生成的，画布是 BT.709；合成前把图标匹配到画布色彩空间，
-        // 让 composited(over:) 两边同色域，避免 Core Image 对整幅画布做色彩转换（图标出现/消失
-        // 时画面变色的真正来源）。只转图标这一小块，源画面全程不转。
-        let srgb = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
-        let matchedOverlay = activeOverlay.map { icon -> CIImage in
-            (icon.matchedToWorkingSpace(from: srgb) ?? icon)
-                .matchedFromWorkingSpace(to: outputColorSpace) ?? icon
-        }
-        let matchedToast = activeToast.map { icon -> CIImage in
-            (icon.matchedToWorkingSpace(from: srgb) ?? icon)
-                .matchedFromWorkingSpace(to: outputColorSpace) ?? icon
-        }
         // 把 CarPlay 画面等比缩到内容尺寸，再居中放到画布（四周黑边）。
         let fit = min(CGFloat(contentW) / source.extent.width, CGFloat(contentH) / source.extent.height)
         let scaled = source.transformed(by: CGAffineTransform(scaleX: fit, y: fit))
@@ -1258,13 +1253,13 @@ final class CfMotoVideoSource: VideoFrameSource, @unchecked Sendable {
             y: (CGFloat(height) - scaled.extent.height) / 2))
         let bounds = CGRect(x: 0, y: 0, width: width, height: height)
         var canvas: CIImage
-        if let matchedOverlay {
-            canvas = Self.composite(matchedOverlay, over: placed, in: bounds)
+        if let activeOverlay {
+            canvas = Self.composite(activeOverlay, over: placed, in: bounds)
         } else {
             canvas = placed
         }
-        if let matchedToast {
-            canvas = Self.compositeRightCenter(matchedToast, over: canvas, in: placed.extent)
+        if let activeToast {
+            canvas = Self.compositeRightCenter(activeToast, over: canvas, in: placed.extent)
         }
         context.render(canvas, to: buffer, bounds: bounds,
                        colorSpace: outputColorSpace)
