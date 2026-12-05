@@ -124,6 +124,11 @@ final class CfMotoEasyConnOutput {
         engine.setOverlay(image)
     }
 
+    /// 设置车把按键动作提示（透明底，nil 清除），合成进 CarPlay 画面右上角。
+    func setToastOverlay(_ image: CGImage?) {
+        engine.setToastOverlay(image)
+    }
+
     var testPatternEnabled: Bool { engine.testPattern }
 
     // MARK: - CarPlay 画面输入

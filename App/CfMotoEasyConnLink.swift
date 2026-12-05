@@ -67,6 +67,10 @@ final class CfMotoOutput {
     func setOverlay(_ image: CGImage?) {
         lock.withLock { source }.setOverlay(image)
     }
+    /// 设置车把按键动作提示（透明底 CGImage，nil 清除），合成进 CarPlay 画面右上角。
+    func setToastOverlay(_ image: CGImage?) {
+        lock.withLock { source }.setToastOverlay(image)
+    }
     /// Start the EasyConn link standalone to serve the test pattern, without a CarPlay session.
     /// Reuses the normal start, so the listeners, probe and handshake are exactly the same; the
     /// synthetic source fills in for CarPlay frames.
