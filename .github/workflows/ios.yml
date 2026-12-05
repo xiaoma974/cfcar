@@ -44,13 +44,9 @@ jobs:
       - name: Stamp build version
         run: |
           set -euo pipefail
-          # Every run gets its own version, so a downloaded IPA can be told apart at a glance.
-          # BASE is the upstream build number this tree is based on (1.0.6 = 18): the update
-          # protocol requires CFBundleVersion to increase monotonically, so a fresh repo's
-          # run_number must never be used raw.
-          BASE=18
-          BUILD=$((BASE + ${{ github.run_number }}))
-          SHORT="1.0.$BUILD"
+          # 固定版本号 1.0.89：不再用 run_number 动态递增，方便对照具体版本。
+          SHORT="1.0.89"
+          BUILD=89
           echo "APP_VERSION=$SHORT" >> "$GITHUB_ENV"
           /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $SHORT" App/Info.plist
           /usr/libexec/PlistBuddy -c "Set :CFBundleVersion $BUILD" App/Info.plist

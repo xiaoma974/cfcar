@@ -1329,8 +1329,8 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
             }
         }
         handlebarProbe.onControl = { [weak self] control in self?.receiver.press(control) }
-        handlebarProbe.onHandlebarAction = { [weak self] symbolName in
-            guard let self, let image = HandlebarToastOverlay.render(symbolName: symbolName) else { return }
+        handlebarProbe.onHandlebarAction = { [weak self] symbolName, valueText in
+            guard let self, let image = HandlebarToastOverlay.render(symbolName: symbolName, valueText: valueText) else { return }
             self.receiver.setHandlebarToast(image)
             self.handlebarToastClearWorkItem?.cancel()
             let work = DispatchWorkItem { [weak self] in

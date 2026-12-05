@@ -63,8 +63,8 @@ final class HandlebarProbe: @unchecked Sendable {
     var onControl: ((CarPlayControl) -> Void)?
     /// 目标音量变化（三击调音量）后回调，供设置页同步滑杆与提示（主线程）。
     var onTargetVolumeChanged: ((Int) -> Void)?
-    /// 车把手势触发映射动作后回调，传图标名（SF Symbol），供画面叠加提示（主线程）。
-    var onHandlebarAction: ((String) -> Void)?
+    /// 车把手势触发映射动作后回调，传图标名（SF Symbol）和可选附加文字（如三击后的音量值），供画面叠加提示（主线程）。
+    var onHandlebarAction: ((String, String?) -> Void)?
 
     // MARK: 设置（持久化，长期生效）
 
@@ -249,6 +249,8 @@ final class HandlebarProbe: @unchecked Sendable {
     /// 注意步进大小随音量区间变化（低位一档 2 格、高位一档 1 格），不能拿步进当双击信号。
     private func handleVolume(direction: Int) {
         let now = Date()
+        // 分隔线：每次真实按键的日志块从这里开始，方便区分多次按键。
+        onLog?("──────── 按键 \(direction > 0 ? "▲" : "▼") ────────")
 
         // 三击改音量开启：独立检测三击，不干预单击/双击的正常判定。
         // 三击窗口内同方向第 3 次按下即触发，消耗这次按下，不再走单击/双击。
@@ -265,7 +267,7 @@ final class HandlebarProbe: @unchecked Sendable {
                 HandlebarProbe.targetVolumePercent = newValue
                 onLog?("三击 \(direction > 0 ? "▲" : "▼") → 目标音量 \(oldValue)% → \(newValue)%（\(delta > 0 ? "+" : "")\(delta)%）")
                 onTargetVolumeChanged?(newValue)
-                onHandlebarAction?(direction > 0 ? "speaker.plus.fill" : "speaker.minus.fill")
+                onHandlebarAction?(direction > 0 ? "speaker.plus.fill" : "speaker.minus.fill", "\(newValue)%")
                 restoreToTargetVolume()
                 cancelPendingSingle(direction)
                 lastArrow[direction] = nil
@@ -321,7 +323,7 @@ final class HandlebarProbe: @unchecked Sendable {
         guard action != .none, let control = action.control else { return }
         record("\(gesture.title) = \(action.title)")
         DispatchQueue.main.async { [weak self] in
-            self?.onHandlebarAction?(action.icon)
+            self?.onHandlebarAction?(action.icon, nil)
             self?.onControl?(control)
         }
     }
