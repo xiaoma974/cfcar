@@ -265,6 +265,7 @@ final class HandlebarProbe: @unchecked Sendable {
                 HandlebarProbe.targetVolumePercent = newValue
                 onLog?("三击 \(direction > 0 ? "▲" : "▼") → 目标音量 \(oldValue)% → \(newValue)%（\(delta > 0 ? "+" : "")\(delta)%）")
                 onTargetVolumeChanged?(newValue)
+                onHandlebarAction?(direction > 0 ? "speaker.plus.fill" : "speaker.minus.fill")
                 restoreToTargetVolume()
                 cancelPendingSingle(direction)
                 lastArrow[direction] = nil
