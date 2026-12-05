@@ -1228,7 +1228,11 @@ final class CfMotoVideoSource: VideoFrameSource, @unchecked Sendable {
         guard status == kCVReturnSuccess, let buffer else {
             throw ConfigurationError("CFMOTO: cannot allocate \(width)x\(height) canvas (\(status))")
         }
-        let source = CIImage(cvPixelBuffer: image)
+        let rawSource = CIImage(cvPixelBuffer: image)
+        // 统一到工作色彩空间：叠加图（BSD / 车把图标）都是 sRGB，若 CarPlay 画面是 BT.709，
+        // 合成时会触发整幅色彩转换，导致图标出现/消失时画面色彩跳变。先把源画面匹配到
+        // 工作色彩空间，有/无叠加图就保持同一色彩空间，不再跳色。
+        let source = rawSource.matchedToWorkingSpace(from: rawSource.colorSpace ?? CGColorSpace(name: CGColorSpace.sRGB)!)
         // 把 CarPlay 画面等比缩到内容尺寸，再居中放到画布（四周黑边）。
         let fit = min(CGFloat(contentW) / source.extent.width, CGFloat(contentH) / source.extent.height)
         let scaled = source.transformed(by: CGAffineTransform(scaleX: fit, y: fit))
