@@ -68,6 +68,7 @@ final class H264Surface: UIView {
 
     private func recover(reason: String) {
         guard !suspended else { return }
+        Log.i("LINK", "🅴 显示层 recover：reason=\(reason)")
         display.stopRequestingMediaData(); requesting = false
         pending.removeAll(); pendingBytes = 0
         display.flush()
@@ -89,7 +90,13 @@ final class H264Surface: UIView {
     /// Frames were skipped while the app was in the background: start again at a fresh keyframe.
     func resumeAfterBackground(skippedFrames: Bool) {
         suspended = false
-        guard format != nil else { return }
+        guard format != nil else {
+            Log.i("LINK", "🅴 显示层回前台：format 为空，无格式可恢复")
+            return
+        }
+        let readyText: String
+        if #available(iOS 17.4, *) { readyText = "\(display.isReadyForDisplay)" } else { readyText = "n/a" }
+        Log.i("LINK", "🅴 显示层回前台：skippedFrames=\(skippedFrames) rendererNeedsRecovery=\(rendererNeedsRecovery) awaitingKeyframe=\(awaitingKeyframe) isReadyForDisplay=\(readyText)")
         if skippedFrames || rendererNeedsRecovery {
             recover(reason: CWL("回到前台"))
         } else if awaitingKeyframe {
@@ -179,6 +186,7 @@ final class H264Surface: UIView {
         if awaitingKeyframe {
             guard keyframe else { return }
             awaitingKeyframe = false
+            Log.i("LINK", "🅴 显示层收到关键帧（IDR），等待结束")
         }
         let bytes = try AnnexB.lengthPrefixed(picture)
         var block: CMBlockBuffer?

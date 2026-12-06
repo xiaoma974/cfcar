@@ -559,7 +559,10 @@ final class NativeReceiver {
     }
     private func requestKeyFrameOnQueue(reason: String) {
         let now = DispatchTime.now()
-        if keyframeWantedSince == nil { keyframeWantedSince = now; keyframeAttempts = 0; keyframeReason = reason }
+        if keyframeWantedSince == nil {
+            keyframeWantedSince = now; keyframeAttempts = 0; keyframeReason = reason
+            Log.i("LINK", "🅳 收到关键帧请求：reason=\(reason)")
+        }
         // 250 ms throttle: several viewers recovering together share one request.
         if let last = keyframeLastSent, now.uptimeNanoseconds - last.uptimeNanoseconds < 250_000_000 { return }
         sendKeyFrameRequest()
@@ -574,10 +577,16 @@ final class NativeReceiver {
         // A browser can request an IDR before video SETUP. Prefer a live screen once
         // available; a scheduled retry belongs only to the original RTSP session.
         guard let media = previous ?? available.first(where: \.videoSourceActive) ?? available.first,
-              available.contains(where: { $0 === media }) else { return }
+              available.contains(where: { $0 === media }) else {
+            Log.i("LINK", "🅳 关键帧请求无可用事件通道，本次放弃（available 为空）")
+            return
+        }
         keyframeAttempts += 1
         keyframeLastSent = .now()
-        guard media.requestKeyFrame() else { return }
+        guard media.requestKeyFrame() else {
+            Log.i("LINK", "🅳 forceKeyFrame 发送失败")
+            return
+        }
         if keyframeAttempts == 1 { log(CWL("已请求关键帧（{1}）", [String(describing: keyframeReason)])) }
         guard keyframeAttempts < 8 else {
             log(CWL("iPhone 未响应关键帧请求（已重试 {1} 次），等待自然关键帧", [String(describing: keyframeAttempts)]))
@@ -593,10 +602,16 @@ final class NativeReceiver {
     }
     private func sendLegacyKeyFrameRequest() {
         guard keyframeWantedSince != nil else { return }
-        guard let media = sessions.values.first(where: { $0.media?.hasEventChannel == true })?.media else { return }
+        guard let media = sessions.values.first(where: { $0.media?.hasEventChannel == true })?.media else {
+            Log.i("LINK", "🅳 关键帧请求无可用事件通道（legacy），本次放弃")
+            return
+        }
         keyframeAttempts += 1
         keyframeLastSent = .now()
-        guard media.requestKeyFrame() else { return }
+        guard media.requestKeyFrame() else {
+            Log.i("LINK", "🅳 forceKeyFrame 发送失败（legacy）")
+            return
+        }
         if keyframeAttempts == 1 { log(CWL("已请求关键帧（{1}）", [String(describing: keyframeReason)])) }
         guard keyframeAttempts < 8 else {
             log(CWL("iPhone 未响应关键帧请求（已重试 {1} 次），等待自然关键帧", [String(describing: keyframeAttempts)]))

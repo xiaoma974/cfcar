@@ -134,6 +134,8 @@ final class CfMotoVideoSource: VideoFrameSource, @unchecked Sendable {
     var onKeyframeRequest: (() -> Void)?
     /// When the last keyframe request went out, so a struggling decoder cannot spam the channel.
     private var lastKeyframeRequestAt = Date.distantPast
+    /// 诊断日志：上次打印「关键帧请求被抑制」的时间，避免黑屏时每 1 秒刷一条。
+    private var lastSuppressionLogAt = Date.distantPast
     /// Set while the app is backgrounded. Only used to decide that the encoder must be rebuilt: the
     /// keyframe gate looks at whether frames are arriving, because CarPlay keeps sending while
     /// backgrounded whenever something is actually playing or changing on screen.
@@ -602,7 +604,17 @@ final class CfMotoVideoSource: VideoFrameSource, @unchecked Sendable {
         let tooSoon = now.timeIntervalSince(lastKeyframeRequestAt) < 1
         let send = flowing && !tooSoon
         if send { lastKeyframeRequestAt = now }
+        let gap = now.timeIntervalSince(lastInboundAt)
+        let sinceRequest = now.timeIntervalSince(lastKeyframeRequestAt)
+        let sinceSuppress = now.timeIntervalSince(lastSuppressionLogAt)
+        let logSuppress = !send && sinceSuppress >= 5
+        if logSuppress { lastSuppressionLogAt = now }
         lock.unlock()
+        if send {
+            log?("🅲 引擎发起关键帧请求：距上次收帧 \(String(format: "%.1f", gap)) 秒")
+        } else if logSuppress {
+            log?("🅲 关键帧请求被抑制：距上次收帧 \(String(format: "%.1f", gap)) 秒（flowing=false），距上次请求 \(String(format: "%.1f", sinceRequest)) 秒（tooSoon=\(tooSoon)）")
+        }
         guard send else { return }
         onKeyframeRequest?()
     }
@@ -627,7 +639,11 @@ final class CfMotoVideoSource: VideoFrameSource, @unchecked Sendable {
         guard changed else { return }
         retired?.invalidate()
         retiredPad?.invalidate()
-        log?("App 进入后台：已释放编码器，下次需要时自动重建")
+        if value {
+            log?("App 进入后台：已释放编码器，下次需要时自动重建")
+        } else {
+            log?("🅱 App 回到前台：编码器将按需重建")
+        }
     }
 
     /// Hard reset, the equivalent of the reference client's `restartStream()`: drop the decoder and
@@ -651,6 +667,7 @@ final class CfMotoVideoSource: VideoFrameSource, @unchecked Sendable {
         retired?.invalidate()
         queue.invalidateKeyframe()
         queue.resynchronize()
+        log?("🅲 resynchronize：解码器已重建，准备请求关键帧")
         requestKeyframeIfUseful()
     }
 
@@ -863,11 +880,17 @@ final class CfMotoVideoSource: VideoFrameSource, @unchecked Sendable {
             return
         }
         let isPicture = carriesPicture(data)
+        let now = Date()
         lock.lock()
         inbound += 1
-        lastInboundAt = Date()
+        let gap = now.timeIntervalSince(lastInboundAt)
+        lastInboundAt = now
+        let inboundCount = inbound
         if isPicture { noteSourceLocked(bytes: data.count) }
         lock.unlock()
+        if gap > 2 {
+            log?("🅰 CarPlay 距上一帧 \(String(format: "%.1f", gap)) 秒才来新帧（累计 \(inboundCount) 帧）")
+        }
         logCarPlayStreamOnce(data)
         lock.lock()
         let reject = stopped || pending >= bufferDepth
@@ -1040,6 +1063,7 @@ final class CfMotoVideoSource: VideoFrameSource, @unchecked Sendable {
                 waitingForIDR = true
                 lock.unlock()
                 previousDecoder?.invalidate()
+                log?("🅵 解码器恢复：等了 \(String(format: "%.1f", waitedLong)) 秒")
             }
             guard let decoder else {
                 lock.lock(); dropNoDecoder += 1; lock.unlock()
