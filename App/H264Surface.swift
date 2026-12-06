@@ -70,9 +70,7 @@ final class H264Surface: UIView {
         guard !suspended else { return }
         display.stopRequestingMediaData(); requesting = false
         pending.removeAll(); pendingBytes = 0
-        // 锁屏后 iOS 会静默撤销显示层：只 flush() 会保留那张已失效的图像，新帧 enqueue 进去
-        // 也不刷新。flushAndRemoveImage() 把失效图像一起移除，强制从下一个关键帧重新开始。
-        display.flushAndRemoveImage()
+        display.flush()
         hasEnqueuedFrame = false
         checkingDisplaySince = nil
         lastRecovery = ProcessInfo.processInfo.systemUptime
@@ -89,14 +87,14 @@ final class H264Surface: UIView {
     }
 
     /// Frames were skipped while the app was in the background: start again at a fresh keyframe.
-    func resumeAfterBackground(_ skippedFrames: Bool) {
+    func resumeAfterBackground(skippedFrames: Bool) {
         suspended = false
         guard format != nil else { return }
-        // 锁屏后本地显示层可能被 iOS 静默撤销，而 requiresFlushToResumeDecoding/status 两个
-        // 标志都不一定被置位（iOS 17.4 以下连 isReadyForDisplay 兜底都没有），所以回前台
-        // 不赌标志位，一律 flush + 等关键帧重建。车机端走独立转码引擎不受影响，CarPlay 视频
-        // 流仍活着，请求一个 IDR 很快就能到，代价只是几十毫秒的短暂黑闪。
-        recover(reason: CWL("回到前台"))
+        if skippedFrames || rendererNeedsRecovery {
+            recover(reason: CWL("回到前台"))
+        } else if awaitingKeyframe {
+            onKeyframeNeeded?(CWL("回到前台等待关键帧"))
+        }
         if #available(iOS 17.4, *), !display.isReadyForDisplay {
             checkingDisplaySince = ProcessInfo.processInfo.systemUptime
             onKeyframeNeeded?(CWL("回到前台等待显示"))
