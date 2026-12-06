@@ -3137,7 +3137,7 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
     }()
     private func resumeLocalVideo() {
         guard running else { return }
-        videoSurface.resumeAfterBackground(skippedFrames: skippedLocalVideo)
+        videoSurface.resumeAfterBackground(skippedLocalVideo)
         skippedLocalVideo = false
         // EasyConn 解码器在后台丢参考帧：回前台先标记回前台、再要关键帧重建（对齐 stable-1.0.82）。
         if outputMode == .cfmotoEasyConn {
