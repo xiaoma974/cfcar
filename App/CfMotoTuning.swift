@@ -114,6 +114,21 @@ enum CfMotoTuning {
         set { defaults.set(newValue, forKey: Key.staticPFrame) }
     }
 
+    // MARK: Passthrough
+
+    /// 透传模式：把 CarPlay 的 H.264 原码直接重封装成 `[size][AU]` 发车机，跳过解码+编码。
+    ///
+    /// 100% 无损、CPU≈0，但代价是：
+    /// - 车机必须能解 CarPlay 的 High profile 码流（当前重编码默认发 Baseline 3.1）；
+    /// - 画面必须 1:1（CarPlay 尺寸 == 车机画布），否则需要缩放就只能重编码；
+    /// - 叠加层 / 内容缩放 / 码率控制 / 测试图案 全部失效（没有再合成、再编码的步骤）；
+    /// - 静止时只能重发 CarPlay 的原始 IDR，不能像重编码那样用「静止补帧/发 P 帧」压小。
+    /// 花屏/黑屏就关掉。默认关。
+    static var passthrough: Bool {
+        get { defaults.object(forKey: Key.passthrough) as? Bool ?? false }
+        set { defaults.set(newValue, forKey: Key.passthrough) }
+    }
+
     /// On by default: Baseline 3.1 (the proven-safe profile); off selects Main profile (leaner,
     /// but some dash decoders glitch on it). 默认开：与 1.0.82 一致，最稳。
     static var forceBaseline: Bool {
@@ -162,21 +177,22 @@ enum CfMotoTuning {
         let pad = staticPadEnabled ? String(format: " · 静止补帧 %.1f Mbps · 上限 %.1f · q %.2f · 门槛 %d%%", staticPadMbps, staticPadMaxMbps, staticPadQuality, staticPadMinSavingPct) : ""
         let intra = allIntra ? " · 全关键帧" : ""
         let pFrame = staticPFrame ? " · 静止发 P 帧" : ""
+        let pass = passthrough ? " · 透传直通" : ""
         let stop = connectTimeoutMinutes > 0 ? " · 连不上停 \(connectTimeoutMinutes) 分钟" : " · 连不上不自动停"
         let scale = contentScale < 0.999 ? String(format: " · 内容缩放 %.0f%%", contentScale * 100) : ""
         return String(format: "%.1f Mbps · %d fps · 关键帧 %.1f 秒 · %@ · 等待画布 %.0f 秒",
                       bitrateMbps, frameRate, keyframeSeconds,
                       forceBaseline ? "Baseline 3.1" : "Main profile",
-                      canvasWaitSeconds) + extras + pad + intra + pFrame + stop + scale
+                      canvasWaitSeconds) + extras + pad + intra + pFrame + pass + stop + scale
     }
 
     /// Every option on one line, for the log.
     static var fullSummary: String {
         let canvas = canvasOverrideSize.map { "\($0.width)×\($0.height)" } ?? "跟随车机"
         let pad = staticPadEnabled ? String(format: "开（%.1f Mbps · 上限 %.1f Mbps · q %.2f · 门槛 %d%%）", staticPadMbps, staticPadMaxMbps, staticPadQuality, staticPadMinSavingPct) : "关"
-        return String(format: "码率 %.1f Mbps · 帧率 %d · 关键帧 %.1f 秒 · 等待画布 %.0f 秒 · 固定画布 %@ · Baseline %@ · 静止补帧 %@ · 缓存 %d 帧 · 等关键帧 %.1f 秒 · 静止判定 %.2f 秒 · 全关键帧 %@ · 静止发 P 帧 %@ · 连不上停 %@ · 内容缩放 %.0f%%",
+        return String(format: "码率 %.1f Mbps · 帧率 %d · 关键帧 %.1f 秒 · 等待画布 %.0f 秒 · 固定画布 %@ · Baseline %@ · 透传 %@ · 静止补帧 %@ · 缓存 %d 帧 · 等关键帧 %.1f 秒 · 静止判定 %.2f 秒 · 全关键帧 %@ · 静止发 P 帧 %@ · 连不上停 %@ · 内容缩放 %.0f%%",
                       bitrateMbps, frameRate, keyframeSeconds, canvasWaitSeconds, canvas,
-                      forceBaseline ? "开" : "关", pad, bufferDepth, idrWaitSeconds, staticIdleSeconds,
+                      forceBaseline ? "开" : "关", passthrough ? "开" : "关", pad, bufferDepth, idrWaitSeconds, staticIdleSeconds,
                       allIntra ? "开" : "关", staticPFrame ? "开" : "关",
                       connectTimeoutMinutes > 0 ? "\(connectTimeoutMinutes) 分钟" : "关",
                       contentScale * 100)
@@ -263,6 +279,7 @@ enum CfMotoTuning {
         static let staticPad = "cfmotoTuningStaticPad"
         static let staticPadMinSaving = "cfmotoTuningStaticPadMinSaving"
         static let staticPFrame = "cfmotoTuningStaticPFrame"
+        static let passthrough = "cfmotoTuningPassthrough"
         static let staticPadMax = "cfmotoTuningStaticPadMax"
         static let staticPadQuality = "cfmotoTuningStaticPadQuality"
         static let bufferDepth = "cfmotoTuningBufferDepth"
@@ -273,7 +290,7 @@ enum CfMotoTuning {
         static let contentScale = "cfmotoTuningContentScale"
         static let all = [bitrate, frameRate, keyframe, baseline, canvasWait, canvasOverride, staticPad,
                           staticPadMinSaving, staticPadMax, staticPadQuality, bufferDepth, idrWait, staticIdle, allIntra,
-                          connectTimeout, contentScale, staticPFrame]
+                          connectTimeout, contentScale, staticPFrame, passthrough]
     }
 
     private enum Field { case bitrate, frameRate, keyframe, canvasWait, idrWait, staticIdle, bufferDepth, staticPadMinSaving, staticPadMax, staticPadQuality, connectTimeout, contentScale }

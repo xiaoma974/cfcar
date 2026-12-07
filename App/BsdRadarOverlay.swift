@@ -18,7 +18,15 @@ final class BsdRadarOverlay {
     private var cachedImage: CGImage?
 
     /// 渲染（相同预警 + 相同姿态复用缓存位图）。
+    ///
+    /// 改动 A3：盲区三个方向都没有目标时返回 nil —— 这时画面不需要叠加任何东西，
+    /// `CfMotoVideoSource` 收到 nil 就走 420v 直通（零色彩转换），开雷达的人也能吃到改动⑦。
+    /// 一旦有车进入盲区（left/right/tail 任一为真），overlay 立刻回来。
     func render(_ warning: BsdRadarBLE.Warning, _ attitude: BsdRadarBLE.Attitude) -> CGImage? {
+        if !warning.left, !warning.right, !warning.tail {
+            clear()
+            return nil
+        }
         if let cachedWarning, cachedWarning == warning,
            let cachedAttitude, cachedAttitude == attitude, let cachedImage {
             return cachedImage

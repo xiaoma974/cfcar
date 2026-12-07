@@ -205,6 +205,16 @@ final class CfMotoVideoSource: VideoFrameSource, @unchecked Sendable {
     private var staticPadOn = false
     /// Cached copy of CfMotoTuning.staticPFrame: 静止时发 skip P 帧（对标春风 6.2）还是补帧 IDR。
     private var staticPFrameOn = false
+    /// Cached copy of CfMotoTuning.passthrough: 透传模式（原码直通，跳过解码+编码）。
+    private var passthroughOn = false
+    /// 透传：缓存的 SPS/PPS（Annex-B，带起始码）。关键帧 AU 自己不带参数集时前置它。
+    private var passthroughParamSets = Data()
+    /// 透传：最近一次完整图像 AU（关键帧已前置 SPS/PPS），画面变化时发它。
+    private var passthroughAU: Data?
+    /// 透传：passthroughAU 是不是关键帧。
+    private var passthroughAUIsKeyframe = false
+    /// 透传：最后一个关键帧 AU。CarPlay 静止时，车机拉帧重发它。
+    private var passthroughLastIDR: Data?
     /// Latest static-pad outcome, for the line under the bitrate readout.
     private var lastPadNote = ""
     /// How many times the current pad has been served since it was generated.
@@ -313,6 +323,7 @@ final class CfMotoVideoSource: VideoFrameSource, @unchecked Sendable {
         let stalePadForTuning = padEncoder
         staticPadOn = CfMotoTuning.staticPadEnabled
         staticPFrameOn = CfMotoTuning.staticPFrame
+        passthroughOn = CfMotoTuning.passthrough
         bufferDepth = CfMotoTuning.bufferDepth
         idrGiveUpAfter = CfMotoTuning.idrWaitSeconds
         staticIdleSeconds = CfMotoTuning.staticIdleSeconds
@@ -328,6 +339,7 @@ final class CfMotoVideoSource: VideoFrameSource, @unchecked Sendable {
     /// 设置 BSD 盲区雷达叠加图（透明底 CGImage，nil 清除）。下一次画面 letterbox 时画进去。
     func setOverlay(_ image: CGImage?) {
         lock.lock()
+        if passthroughOn { lock.unlock(); return }  // 透传模式：原码直通，叠加不生效
         overlay = image
         let latest = latestImage
         let currentCanvas = canvas
@@ -351,6 +363,7 @@ final class CfMotoVideoSource: VideoFrameSource, @unchecked Sendable {
     /// 设置车把按键动作提示（透明底 CGImage，nil 清除）。下次画面 letterbox 时画进画面右侧。
     func setToastOverlay(_ image: CGImage?) {
         lock.lock()
+        if passthroughOn { lock.unlock(); return }  // 透传模式：原码直通，叠加不生效
         toastOverlay = image
         let latest = latestImage
         let currentCanvas = canvas
@@ -383,6 +396,7 @@ final class CfMotoVideoSource: VideoFrameSource, @unchecked Sendable {
         self.encoderSettings = CfMotoVideoSource.tuned(parameters)
         self.staticPadOn = CfMotoTuning.staticPadEnabled
         self.staticPFrameOn = CfMotoTuning.staticPFrame
+        self.passthroughOn = CfMotoTuning.passthrough
         self.bufferDepth = CfMotoTuning.bufferDepth
         self.idrGiveUpAfter = CfMotoTuning.idrWaitSeconds
         self.staticIdleSeconds = CfMotoTuning.staticIdleSeconds
@@ -705,15 +719,57 @@ final class CfMotoVideoSource: VideoFrameSource, @unchecked Sendable {
         return frame
     }
 
+    /// 透传模式的一帧：有新画面就发新 AU；没有（CarPlay 静止掉到 1-2 fps）就重发最后那个关键帧。
+    ///
+    /// 只能重发 IDR 不能重发 P：P 帧引用前帧，重发会断参考链；IDR 自包含，重发多少次画面都一致。
+    /// 这跟重编码路径的「缓存 IDR 重发」是同一招，只不过缓存的是 CarPlay 的原始 High profile 字节。
+    private func servePassthrough() -> EncodedFrame? {
+        let now = ProcessInfo.processInfo.systemUptime
+        lock.lock()
+        let dirty = pictureDirty
+        let au = passthroughAU
+        let isKey = passthroughAUIsKeyframe
+        let lastIDR = passthroughLastIDR
+        lock.unlock()
+
+        if dirty, let au {
+            lock.lock()
+            sequence &+= 1
+            let seq = sequence
+            servedCount += 1
+            pictureDirty = false
+            lastServedWasKeyframe = isKey
+            noteServed(au.count, keyframe: isKey)
+            lock.unlock()
+            return EncodedFrame(accessUnit: au, isKeyframe: isKey, presentationTime: now, sequence: seq)
+        }
+        if let lastIDR {
+            lock.lock()
+            sequence &+= 1
+            let seq = sequence
+            servedCount += 1
+            repeatedCount += 1
+            lastServedWasKeyframe = true
+            noteServed(lastIDR.count, keyframe: true)
+            lock.unlock()
+            return EncodedFrame(accessUnit: lastIDR, isKeyframe: true, presentationTime: now, sequence: seq)
+        }
+        diagnose("透传模式：CarPlay 尚未产出关键帧，本次拉帧回空")
+        return nil
+    }
+
     /// One pull answered from the picture in hand. `nextFrame` paces the result.
     private func serveFrame(timeout: TimeInterval) async -> EncodedFrame? {
         lock.lock()
         pulls += 1
+        let passthrough = passthroughOn
         let prepared = fittedBuffer
         let canvas = self.canvas
         let waiting = decoderNeedsKeyframe
         let since = decoderWaitingSince
         lock.unlock()
+
+        if passthrough { return servePassthrough() }
 
         // One pull, one encode of the picture in hand: the dash is lock-step, so a queue in between
         // only adds staleness and overflow. Nothing to encode yet means CarPlay has not produced a
@@ -879,6 +935,17 @@ final class CfMotoVideoSource: VideoFrameSource, @unchecked Sendable {
             lock.lock(); nonH264 += 1; lock.unlock()
             return
         }
+        // 透传模式：原码直通，跳过解码/合成/编码。叠加、缩放、码率在此模式下全部失效。
+        if passthroughOn {
+            processPassthrough(data)
+            logCarPlayStreamOnce(data)
+            lock.lock()
+            inbound += 1
+            lastInboundAt = Date()
+            if carriesPicture(data) { noteSourceLocked(bytes: data.count) }
+            lock.unlock()
+            return
+        }
         let isPicture = carriesPicture(data)
         let now = Date()
         lock.lock()
@@ -929,6 +996,46 @@ final class CfMotoVideoSource: VideoFrameSource, @unchecked Sendable {
         lock.lock()
         fittedBuffer = prepared; pictureDirty = true; pictureGeneration += 1
         lastPictureUptime = ProcessInfo.processInfo.systemUptime
+        lock.unlock()
+    }
+
+    /// 透传模式：把 CarPlay 的 Annex-B 原码直接缓存成 `[size][AU]` 要用的 AU，跳过解码+编码。
+    ///
+    /// SPS/PPS 单独缓存（CarPlay 约 40% 把参数集放在独立 AU 里）；关键帧 AU 若自己不携带
+    /// 参数集，就前置缓存的 SPS/PPS。静止时 serveFrame 重发最后那个关键帧。
+    private func processPassthrough(_ data: Data) {
+        guard let units = try? AnnexB.units(in: data) else { return }
+        var paramUnits: [Data] = []
+        var pictureUnits: [Data] = []
+        for unit in units {
+            if VideoCodec.h264.parameterSet(unit) != nil { paramUnits.append(unit) }
+            else { pictureUnits.append(unit) }
+        }
+        if !paramUnits.isEmpty {
+            var sets = Data()
+            let start: [UInt8] = [0, 0, 0, 1]
+            for unit in paramUnits {
+                sets.append(contentsOf: start)
+                sets.append(unit)
+            }
+            passthroughParamSets = sets
+        }
+        guard !pictureUnits.isEmpty else { return }  // 只收到参数集，无图像片
+        let isKey = pictureUnits.contains { VideoCodec.h264.isRandomAccess($0) }
+        var au = Data()
+        let start: [UInt8] = [0, 0, 0, 1]
+        if isKey, !passthroughParamSets.isEmpty {
+            au.append(passthroughParamSets)
+        }
+        for unit in pictureUnits {
+            au.append(contentsOf: start)
+            au.append(unit)
+        }
+        lock.lock()
+        passthroughAU = au
+        passthroughAUIsKeyframe = isKey
+        if isKey { passthroughLastIDR = au }
+        pictureDirty = true
         lock.unlock()
     }
 
