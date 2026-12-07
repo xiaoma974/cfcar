@@ -591,18 +591,14 @@ final class CfMotoVideoSource: VideoFrameSource, @unchecked Sendable {
         log?(text)
     }
 
-    /// Asks CarPlay for a keyframe when the request can actually be answered, at most once a second.
+    /// Asks CarPlay for a keyframe whenever the decoder needs one, at most once a second.
+    /// 对标春风 6.2：直发不拦。静止掉帧（CarPlay 20 秒才吐 1 帧）不代表通道断了，
+    /// 拦掉请求反而让解码器永远等不到关键帧、画面卡死。保留 1 秒限流即可。
     private func requestKeyframeIfUseful() {
         let now = Date()
         lock.lock()
-        // The test is "frames are still arriving", not "the app is foreground": with music playing
-        // or a screen that keeps changing, CarPlay keeps delivering while backgrounded, and a
-        // keyframe request can be answered there - it is the only way back for a decoder that iOS
-        // revoked on the way out. When nothing has arrived for five seconds the request cannot be
-        // answered, and asking anyway is a write on the event channel whose failure closes it.
-        let flowing = now.timeIntervalSince(lastInboundAt) <= 5
         let tooSoon = now.timeIntervalSince(lastKeyframeRequestAt) < 1
-        let send = flowing && !tooSoon
+        let send = !tooSoon
         if send { lastKeyframeRequestAt = now }
         let gap = now.timeIntervalSince(lastInboundAt)
         let sinceRequest = now.timeIntervalSince(lastKeyframeRequestAt)
@@ -613,7 +609,7 @@ final class CfMotoVideoSource: VideoFrameSource, @unchecked Sendable {
         if send {
             log?("🅲 引擎发起关键帧请求：距上次收帧 \(String(format: "%.1f", gap)) 秒")
         } else if logSuppress {
-            log?("🅲 关键帧请求被抑制：距上次收帧 \(String(format: "%.1f", gap)) 秒（flowing=false），距上次请求 \(String(format: "%.1f", sinceRequest)) 秒（tooSoon=\(tooSoon)）")
+            log?("🅲 关键帧请求被抑制：距上次请求 \(String(format: "%.1f", sinceRequest)) 秒（tooSoon）")
         }
         guard send else { return }
         onKeyframeRequest?()
