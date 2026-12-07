@@ -28,13 +28,12 @@ final class TailingH264Decoder {
 
     init(
         configuration: Data,
-        pixelFormat: OSType = kCVPixelFormatType_32BGRA,
         output: @escaping (CVPixelBuffer) -> Void,
         failure: @escaping (Error) -> Void
     ) throws {
         callbackBox.output = output
         callbackBox.failure = failure
-        try configure(configuration: configuration, pixelFormat: pixelFormat)
+        try configure(configuration: configuration)
     }
 
     deinit { invalidate() }
@@ -122,7 +121,7 @@ final class TailingH264Decoder {
         callbackBox.failure = nil
     }
 
-    private func configure(configuration: Data, pixelFormat: OSType) throws {
+    private func configure(configuration: Data) throws {
         let parsed = try TailingAVCConfigurationRecord(data: configuration)
         nalUnitHeaderLength = parsed.nalUnitHeaderLength
         let retainedSets = parsed.parameterSets.map { $0 as NSData }
@@ -140,16 +139,8 @@ final class TailingH264Decoder {
         guard formatStatus == noErr, let description else { throw TailingH264DecoderError.format(formatStatus) }
         formatDescription = description
 
-        // 改动⑦-解码端「改 NV12，去掉 RGB 往返」：输出像素格式从写死改成构造参数，
-        // **默认值仍然是 kCVPixelFormatType_32BGRA**，所以其余 8 条链路（春风 6.2 寸、亿连、
-        // 凯越、九号、Zeeho、Tailing…）行为一字不变。
-        // 原因是这个解码器被 9 个输出共用，其中亿连那条会把这个 buffer 的 baseAddress 直接
-        // 当 ARGB8888 喂给 vImageScale_ARGB8888（EylinkOutput:863），换成平面 YUV 会花屏；
-        // 春风 6.2 寸那条也另有自建的 BGRA 缩放缓冲（CfmotoOutput:499）。
-        // 只有春风 EasyConn 那条链路（CfMotoVideoSource）显式传 420v，要求零色彩转换。
-        // 回退：把 CfMotoVideoSource 里传的那个 pixelFormat 参数删掉即可（其余不动）。
         let attributes: [CFString: Any] = [
-            kCVPixelBufferPixelFormatTypeKey: pixelFormat,
+            kCVPixelBufferPixelFormatTypeKey: kCVPixelFormatType_32BGRA,
             kCVPixelBufferIOSurfacePropertiesKey: [:] as CFDictionary,
             kCVPixelBufferMetalCompatibilityKey: true
         ]

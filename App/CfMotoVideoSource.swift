@@ -66,7 +66,7 @@ final class CfMotoVideoSource: VideoFrameSource, @unchecked Sendable {
     ])
 
     private var parameters = VideoParameterSets(codec: .h264)
-    private var decoder: TailingH264Decoder?
+    private var decoder: EasyConnH264Decoder?
     /// One box per decoder: the decoder's output closure captures it for its whole lifetime, so a
     /// per-call box would receive every picture after the first into a box nobody reads.
     private var decodeBox = DecodeBox()
@@ -1066,12 +1066,7 @@ final class CfMotoVideoSource: VideoFrameSource, @unchecked Sendable {
                 }
                 // Build outside the lock: a throwing initialiser must not leave it held.
                 let freshBox = DecodeBox()
-                let rebuilt = try TailingH264Decoder(configuration: parameters.decoderConfigurationRecord(),
-                    // 改动⑦：只有春风 EasyConn 这条链路要求解码器直接给原生 YUV（420v），
-                    // 与 EasyConnH264Encoder 声明的 420v 对齐 —— 直通路径（无叠加层 + 1:1）
-                    // 就变成解码 → 编码零色彩转换，缓冲也从 1.06 MB/帧降到 0.40 MB/帧。
-                    // 回退：把这个参数删掉，解码器恢复默认 BGRA，行为与改动前一致。
-                    pixelFormat: kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange,
+                let rebuilt = try EasyConnH264Decoder(configuration: parameters.decoderConfigurationRecord(),
                     output: { freshBox.set(image: $0) },
                     failure: { freshBox.set(error: $0) })
                 lock.lock()
