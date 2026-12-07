@@ -61,7 +61,6 @@ final class CfMotoEasyConnPanel {
     private let staticPadSwitch = UISwitch()
     private let pFrameSwitch = UISwitch()
     private let allIntraSwitch = UISwitch()
-    private let passthroughSwitch = UISwitch()
     private let bufferDepthField = CfMotoEasyConnPanel.numberField("6", decimal: false)
     private let idrWaitField = CfMotoEasyConnPanel.numberField("2.0", decimal: true)
     private let staticIdleField = CfMotoEasyConnPanel.numberField("0.35", decimal: true)
@@ -213,7 +212,6 @@ final class CfMotoEasyConnPanel {
         ] : []
 
         let videoParamRows: [SettingsRow] = [
-            .control(CWL("透传模式（原码直通，不重编码）"), passthroughSwitch),
             .field(CWL("码率（Mbps）"), bitrateField, placeholder: "5"),
             .field(CWL("帧率上限（10–40）"), fpsField, placeholder: "20"),
             .field(CWL("关键帧间隔（秒）"), keyframeField, placeholder: "1.0"),
@@ -235,7 +233,6 @@ final class CfMotoEasyConnPanel {
         ]
 
         let videoHelpRows: [SettingsRow] = [
-            .note(CWL("透传模式：把 CarPlay 的 H.264 原码直接发车机，跳过解码+重新编码——100% 无损、几乎不耗电。前提是车机能解 CarPlay 的 High profile 码流，且画面尺寸 1:1。开启后叠加、缩放、码率、测试图案、静止补帧全部失效。花屏或黑屏就关掉。")),
             .note(CWL("码率：画面的清晰度。越大越清楚，也越费流量，一般 5 就够。")),
             .note(CWL("帧率：每秒显示多少张画面。20 就很流畅，调高更费流量还没什么用。")),
             .note(CWL("关键帧间隔：每隔几秒传一张完整画面当「基准」。数字越小，断线后恢复越快，但越费流量。不动它就行。")),
@@ -559,7 +556,6 @@ final class CfMotoEasyConnPanel {
         CfMotoTuning.forceBaseline = baselineSwitch.isOn
         CfMotoTuning.staticPadEnabled = staticPadSwitch.isOn
         CfMotoTuning.staticPFrame = pFrameSwitch.isOn
-        CfMotoTuning.passthrough = passthroughSwitch.isOn
         if let value = Int((bufferDepthField.text ?? "").trimmingCharacters(in: .whitespaces)) { CfMotoTuning.bufferDepth = value }
         if let value = number(idrWaitField) { CfMotoTuning.idrWaitSeconds = value }
         if let value = number(staticIdleField) { CfMotoTuning.staticIdleSeconds = value }
@@ -599,7 +595,6 @@ final class CfMotoEasyConnPanel {
         baselineSwitch.isOn = CfMotoTuning.forceBaseline
         staticPadSwitch.isOn = CfMotoTuning.staticPadEnabled
         pFrameSwitch.isOn = CfMotoTuning.staticPFrame
-        passthroughSwitch.isOn = CfMotoTuning.passthrough
         bufferDepthField.text = "\(CfMotoTuning.bufferDepth)"
         idrWaitField.text = trimmed(CfMotoTuning.idrWaitSeconds, digits: 1)
         staticIdleField.text = trimmed(CfMotoTuning.staticIdleSeconds, digits: 2)
