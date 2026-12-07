@@ -914,7 +914,8 @@ final class CfMotoVideoSource: VideoFrameSource, @unchecked Sendable {
 
         guard let image = decode(data, keyframe: keyframe) else { return }
         lock.lock(); decodedCount += 1; lock.unlock()
-        noteSourceSize(CVPixelBufferGetWidth(image), CVPixelBufferGetHeight(image), canvas: canvas)
+        noteSourceSize(CVPixelBufferGetWidth(image), CVPixelBufferGetHeight(image),
+                       format: CVPixelBufferGetPixelFormatType(image), canvas: canvas)
         guard let prepared = try? fitted(image, width: canvas.width, height: canvas.height) else {
             diagnose("letterbox failed")
             return
@@ -935,7 +936,7 @@ final class CfMotoVideoSource: VideoFrameSource, @unchecked Sendable {
     /// Records the size CarPlay actually produced and reports the scale factor once per change.
     /// A 1:1 match is what makes `fitted()` a pass-through; anything else resamples every frame and
     /// softens the dash text, so it has to be visible in the log.
-    private func noteSourceSize(_ width: Int, _ height: Int, canvas: VideoCanvas) {
+    private func noteSourceSize(_ width: Int, _ height: Int, format: UInt32, canvas: VideoCanvas) {
         lock.lock()
         let changed = width != sourceWidth || height != sourceHeight
         sourceWidth = width; sourceHeight = height
@@ -954,7 +955,23 @@ final class CfMotoVideoSource: VideoFrameSource, @unchecked Sendable {
         } else {
             verdict = "宽高比不同，会留黑边"
         }
-        log?("CarPlay 画面 \(width)×\(height)，车机要 \(canvas.width)×\(canvas.height)：\(verdict)")
+        log?("CarPlay 画面 \(width)×\(height)，车机要 \(canvas.width)×\(canvas.height)：\(verdict)\(Self.pixelFormatNote(format))")
+    }
+
+    /// 改动⑦ 的验证口：把解码器实际给出的像素格式写进日志。
+    /// 420v / 420f 表示「解码 → 编码」已经零色彩转换；BGRA 表示这台设备回退到了改动前的
+    /// RGB 往返（那时每帧多 1.06 MB/帧的缓冲和两次色彩转换），可以直接回退代码。
+    private static func pixelFormatNote(_ format: UInt32) -> String {
+        if format == kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange {
+            return " · 解码输出 420v（零色彩转换）"
+        }
+        if format == kCVPixelFormatType_420YpCbCr8BiPlanarFullRange {
+            return " · 解码输出 420f（零色彩转换）"
+        }
+        if format == kCVPixelFormatType_32BGRA {
+            return " · 解码输出 BGRA（RGB 往返仍在，改动⑦ 未生效）"
+        }
+        return String(format: " · 解码输出 格式 0x%08X", format)
     }
 
     /// Everything the UI and the periodic diagnostic line need, read under one lock.
@@ -1050,6 +1067,11 @@ final class CfMotoVideoSource: VideoFrameSource, @unchecked Sendable {
                 // Build outside the lock: a throwing initialiser must not leave it held.
                 let freshBox = DecodeBox()
                 let rebuilt = try TailingH264Decoder(configuration: parameters.decoderConfigurationRecord(),
+                    // 改动⑦：只有春风 EasyConn 这条链路要求解码器直接给原生 YUV（420v），
+                    // 与 EasyConnH264Encoder 声明的 420v 对齐 —— 直通路径（无叠加层 + 1:1）
+                    // 就变成解码 → 编码零色彩转换，缓冲也从 1.06 MB/帧降到 0.40 MB/帧。
+                    // 回退：把这个参数删掉，解码器恢复默认 BGRA，行为与改动前一致。
+                    pixelFormat: kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange,
                     output: { freshBox.set(image: $0) },
                     failure: { freshBox.set(error: $0) })
                 lock.lock()

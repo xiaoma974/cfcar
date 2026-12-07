@@ -163,8 +163,17 @@ final class EasyConnH264Encoder {
         self.keyframeSeconds = keyframeSeconds
         callbackBox.handler = output
 
+        // 改动⑦-编码端「改 NV12，去掉 RGB 往返」：输入声明与解码器对齐成原生 420v YUV。
+        // 原来声明 BGRA，等于告诉 VideoToolbox「我要送 RGB 进来」，它就每帧在内部再做一次
+        // RGB → YUV；而送进来的正是解码器吐出的那 1.06 MB BGRA 缓冲（544×512）。
+        // 两侧都改成 420v 之后，直通路径（无叠加层 + 1:1）零转换，还可能直接复用同一块
+        // IOSurface（两边都带 IOSurface + MetalCompatibility）。
+        // 仍会送进来的 BGRA 只剩「等待 CarPlay 的提示帧」和「测试图案」两处，VideoToolbox
+        // 收到与声明不符的缓冲会自行转换，行为与改动前一致。
+        // 回退：把下面第一个 key 换回注释里的 BGRA 那一行即可（其余不动）。
         let attributes: [CFString: Any] = [
-            kCVPixelBufferPixelFormatTypeKey: kCVPixelFormatType_32BGRA,
+            // kCVPixelBufferPixelFormatTypeKey: kCVPixelFormatType_32BGRA,
+            kCVPixelBufferPixelFormatTypeKey: kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange,
             kCVPixelBufferWidthKey: width,
             kCVPixelBufferHeightKey: height,
             kCVPixelBufferIOSurfacePropertiesKey: [:] as CFDictionary,
@@ -251,9 +260,25 @@ final class EasyConnH264Encoder {
             // 1.5x leaves room for the keyframe peak.
             let byteLimit = max(1, bitrate * 3 / 2 / 8)
             try set(kVTCompressionPropertyKey_DataRateLimits, value: [byteLimit, 1] as CFArray)
-            // 低延迟：不缓存帧，尽量优先编码速度。部分设备不支持，失败时忽略。
-            try? set(kVTCompressionPropertyKey_MaxFrameDelayCount, value: 0 as CFNumber)
-            try? set(kVTCompressionPropertyKey_PrioritizeEncodingSpeedOverQuality, value: kCFBooleanTrue)
+            // 低延迟：不缓存帧。部分设备不支持，失败时忽略。
+            // 说明：调用方每帧都紧跟一次 complete()（CfMotoVideoSource 的 encoder.complete()
+            // 内部是 CompleteFrames(.invalid)），会把待编帧立刻冲出去，所以这一项在本架构下
+            // 基本不起作用；画质优先模式下按 NinebotH264Encoder:169-174 的做法整行不设。
+            // 回退：把下面这行取消注释即可。
+            // try? set(kVTCompressionPropertyKey_MaxFrameDelayCount, value: 0 as CFNumber)
+            // 改动⑧「编码器改画质优先」：原来明确告诉编码器牺牲画质换速度，同码率下先把
+            // 运动搜索的候选点和量化自适应做粗，导航文字笔画（1~2 px）和地图细线（1 px）
+            // 就被抹平；改成 false，同样的字节花在细节上。
+            // 依据：作者自己在 NinebotH264Encoder:106-113 与 :169-174 为「高像素密度仪表
+            // （2048×968 的 2 倍屏）文字边缘对量化更敏感」做过同一个开关（prioritizeQuality），
+            // 打开后就是只关掉速度优先、整行不设 MaxFrameDelayCount。这里照搬到 EasyConn。
+            // 回退：把下面 true 那一行注释回来、删掉 false 那一行即可。
+            // try? set(kVTCompressionPropertyKey_PrioritizeEncodingSpeedOverQuality, value: kCFBooleanTrue)
+            try? set(kVTCompressionPropertyKey_PrioritizeEncodingSpeedOverQuality, value: kCFBooleanFalse)
+            // 可选实验（默认不开）：Quality 是 0~1 的质量提示，不是每个编码器都认，被拒绝也
+            // 不影响会话。主编码器调用时不传 quality，所以这里一直是空的。想试就取消注释。
+            // 注意：与 AverageBitRate 同时设置时行为因编码器而异，可能改变实际码率。
+            // if quality == nil { try? set(kVTCompressionPropertyKey_Quality, value: 0.85 as CFNumber) }
             let prepareStatus = VTCompressionSessionPrepareToEncodeFrames(created)
             guard prepareStatus == noErr else { throw EasyConnH264EncoderError.prepare(prepareStatus) }
         }
