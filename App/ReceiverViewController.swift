@@ -2066,6 +2066,15 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
         let plan = planDisplay(for: screen)
         config.rightHandDrive = driveControl.selectedSegmentIndex == 1
         config.width = plan.width; config.height = plan.height
+        // EasyConn 的 CarPlay 渲染尺寸必须跟编码画布一致：固定画布优先，否则跟车机协商画布。
+        // 这里直接改 config（NativeReceiver 用 config 决定 displaySize），fire 里的 live 覆盖是无效的。
+        if outputMode == .cfmotoEasyConn {
+            if let pinned = CfMotoTuning.canvasOverrideSize {
+                config.width = pinned.width; config.height = pinned.height
+            } else if let canvas = receiver.easyConnOutput.negotiatedCanvas {
+                config.width = canvas.width; config.height = canvas.height
+            }
+        }
         config.maxFPS = plan.fps; config.videoCodec = plan.codec
         config.widthPhysicalMM = plan.iconWidthMM
         config.viewArea = DisplayViewArea.load(output: outputMode.rawValue)
