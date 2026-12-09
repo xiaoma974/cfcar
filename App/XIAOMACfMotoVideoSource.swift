@@ -8,6 +8,7 @@
 // (the dash pulls with REQ_RV_DATA_NEXT) instead of on a fixed timer.
 
 import AVFoundation
+import Accelerate
 
 
 import CoreImage
@@ -53,7 +54,6 @@ struct CfMotoLiveStats {
 }
 
 final class CfMotoVideoSource: XIAOMAVideoFrameSource, @unchecked Sendable {
-    private let queue: XIAOMAFrameQueue
     private let work = DispatchQueue(label: "CarWithin.cfmoto.codec", qos: .userInitiated)
     private let lock = NSLock()
     // 工作色彩空间设为 BT.709（非线性显示空间）：CarPlay 画面是 BT.709，叠加图标合成时
@@ -104,6 +104,8 @@ final class CfMotoVideoSource: XIAOMAVideoFrameSource, @unchecked Sendable {
     private var patternTask: Task<Void, Never>?
     /// VideoToolbox encodes are serialized: the work queue and the pull path both encode.
     private let encodeLock = NSLock()
+    /// 编码结果信号量：VideoToolbox 回调线程 signal，encode() 等待侧 wait，替代忙等轮询。
+    private let encodeSemaphore = DispatchSemaphore(value: 0)
     private var encoder: EasyConnH264Encoder?
     private var canvas: XIAOMAVideoCanvas?
     private var encoderSettings = XIAOMAEncoderParameters()
@@ -127,7 +129,6 @@ final class CfMotoVideoSource: XIAOMAVideoFrameSource, @unchecked Sendable {
     /// Result of the in-flight encode, written by the VideoToolbox callback under `lock`.
     private var encodedResult: Result<EasyConnEncodedFrame, Error>?
     private var pending = 0
-    private var skipping = false
     private var stopped = false
 
     /// Asks CarPlay for a fresh keyframe (the dash just resynchronised its decoder).
@@ -181,6 +182,8 @@ final class CfMotoVideoSource: XIAOMAVideoFrameSource, @unchecked Sendable {
     /// Serialises pad encodes. The pad path is on the pull thread and must not block the main
     /// encode lock, which the work queue needs.
     private let padLock = NSLock()
+    /// 静止补帧编码结果信号量：回调 signal，等待侧 wait，替代忙等轮询。
+    private let padSemaphore = DispatchSemaphore(value: 0)
     /// The pad access unit, valid only while the picture has not changed since it was made.
     private var padKeyframeAU: Data?
     private var padGeneration = -1
@@ -326,52 +329,45 @@ final class CfMotoVideoSource: XIAOMAVideoFrameSource, @unchecked Sendable {
     }
 
     /// 设置 BSD 盲区雷达叠加图（透明底 CGImage，nil 清除）。下一次画面 letterbox 时画进去。
+    /// 只更新字段，把 CPU 软渲染（fitted 的叠加合成）放到 work 队列异步做，避免阻塞调用线程。
     func setOverlay(_ image: CGImage?) {
         lock.lock()
         overlay = image
-        let latest = latestImage
-        let currentCanvas = canvas
         lock.unlock()
-        if let latest, let currentCanvas {
-            // 有画面就立即用新 overlay 重新合成并标记脏：静态画面（CarPlay 不产新帧）下
-            // 盲区预警变化也必须刷新，否则拉帧会一直复用旧关键帧。
-            if let rebuilt = try? fitted(latest, width: currentCanvas.width, height: currentCanvas.height) {
-                lock.lock()
-                fittedBuffer = rebuilt
-                pictureDirty = true
-                lock.unlock()
-            }
-        } else {
-            lock.lock()
-            fittedBuffer = nil
-            lock.unlock()
-        }
+        recomposeOnWorkQueue()
     }
 
     /// 设置车把按键动作提示（透明底 CGImage，nil 清除）。下次画面 letterbox 时画进画面右侧。
+    /// 同样只更新字段，合成放到 work 队列异步执行。
     func setToastOverlay(_ image: CGImage?) {
         lock.lock()
         toastOverlay = image
-        let latest = latestImage
-        let currentCanvas = canvas
         lock.unlock()
-        if let latest, let currentCanvas {
+        recomposeOnWorkQueue()
+    }
+
+    /// 在 work 队列上串行地用当前画面重新合成，供 setOverlay/setToastOverlay 异步刷新。
+    /// 与 process() 共用同一条串行队列，不会和正常的解码/letterbox 并发。
+    private func recomposeOnWorkQueue() {
+        work.async { [weak self] in
+            guard let self else { return }
+            lock.lock()
+            let latest = latestImage
+            let currentCanvas = canvas
+            lock.unlock()
+            guard let latest, let currentCanvas else {
+                lock.lock()
+                fittedBuffer = nil
+                lock.unlock()
+                return
+            }
             if let rebuilt = try? fitted(latest, width: currentCanvas.width, height: currentCanvas.height) {
                 lock.lock()
                 fittedBuffer = rebuilt
                 pictureDirty = true
                 lock.unlock()
             }
-        } else {
-            lock.lock()
-            fittedBuffer = nil
-            lock.unlock()
         }
-    }
-
-    init(queueCapacity: Int = 3) {
-        queue = XIAOMAFrameQueue(capacity: queueCapacity)
-        queue.onKeyframeNeeded = { [weak self] in self?.requestKeyframeIfUseful() }
     }
 
     // MARK: - XIAOMAVideoFrameSource
@@ -419,8 +415,6 @@ final class CfMotoVideoSource: XIAOMAVideoFrameSource, @unchecked Sendable {
             padEncoder = nil; padCanvasKey = ""; padKeyframeAU = nil; padGeneration = -1
             lock.unlock()
             stalePad?.invalidate()
-            queue.invalidateKeyframe()
-            queue.resynchronize()
         }
         // Seed a black picture so the very first pull has an answer. Without it the dash's first
         // 114 finds nothing, waits out its 9 s timeout and drops the link - twice in a row after a
@@ -432,7 +426,6 @@ final class CfMotoVideoSource: XIAOMAVideoFrameSource, @unchecked Sendable {
                 lock.lock(); fittedBuffer = hint; lock.unlock()
             }
         }
-        // After the queue reset above, so the pattern's first keyframe is not flushed by it.
         startPatternIfNeeded()
     }
 
@@ -480,6 +473,7 @@ final class CfMotoVideoSource: XIAOMAVideoFrameSource, @unchecked Sendable {
                 ) { [weak self] outcome in
                     guard let self else { return }
                     self.lock.lock(); self.padEncodedResult = outcome; self.lock.unlock()
+                    self.padSemaphore.signal()
                 }
                 padCanvasKey = key
             } catch {
@@ -496,17 +490,20 @@ final class CfMotoVideoSource: XIAOMAVideoFrameSource, @unchecked Sendable {
         retiredPad?.invalidate()
         guard let encoder else { return nil }
         do {
+            // 编码前清掉上一帧遗留的信号与结果，避免旧信号/旧结果串到本次。
+            while padSemaphore.wait(timeout: .now()) == .success {}
+            lock.lock(); padEncodedResult = nil; lock.unlock()
             try encoder.encode(image,
                                presentationTime: CMTime(seconds: ProcessInfo.processInfo.systemUptime,
                                                         preferredTimescale: 1_000_000),
                                forceKeyframe: true)
             encoder.complete()
-            var outcome: Result<EasyConnEncodedFrame, Error>?
-            let deadline = ProcessInfo.processInfo.systemUptime + 0.25
-            repeat {
-                outcome = lock.withLock { padEncodedResult }
-                if outcome != nil { break }
-            } while ProcessInfo.processInfo.systemUptime < deadline
+            var outcome = lock.withLock { padEncodedResult }
+            if outcome == nil {
+                if padSemaphore.wait(timeout: DispatchTime.now() + 0.25) == .success {
+                    outcome = lock.withLock { padEncodedResult }
+                }
+            }
             lock.lock(); padEncodedResult = nil; lock.unlock()
             guard let frame = try outcome?.get() else { return nil }
             lock.lock()
@@ -558,27 +555,6 @@ final class CfMotoVideoSource: XIAOMAVideoFrameSource, @unchecked Sendable {
         let now = ProcessInfo.processInfo.systemUptime
         sourceWindow.append((now, bytes))
         while let first = sourceWindow.first, now - first.at > 3 { sourceWindow.removeFirst() }
-    }
-
-    /// True when the access unit carries a coded picture rather than only parameter sets. Used to
-    /// report what CarPlay actually produces, which is the number the wire rate has to be compared
-    /// against when the dash looks slow.
-    private func carriesPicture(_ data: Data) -> Bool {
-        data.withUnsafeBytes { raw in
-            guard let base = raw.baseAddress?.assumingMemoryBound(to: UInt8.self) else { return false }
-            let count = raw.count
-            var index = 0
-            while index + 3 < count {
-                if base[index] == 0, base[index + 1] == 0, base[index + 2] == 1 {
-                    let type = base[index + 3] & 0x1F
-                    if type == 1 || type == 5 { return true }
-                    index += 3
-                } else {
-                    index += 1
-                }
-            }
-            return false
-        }
     }
 
     /// Reports CarPlay's own stream parameters once per session.
@@ -642,8 +618,8 @@ final class CfMotoVideoSource: XIAOMAVideoFrameSource, @unchecked Sendable {
         }
     }
 
-    /// Hard reset, the equivalent of the reference client's `restartStream()`: drop the decoder and
-    /// the queued frames, mark that the next frame must be a keyframe, and ask CarPlay for one.
+    /// Hard reset, the equivalent of the reference client's `restartStream()`: drop the decoder,
+    /// mark that the next frame must be a keyframe, and ask CarPlay for one.
     ///
     /// Used when the app comes back from the background, where the decompression session is the part
     /// that does not survive. Dropping it is what makes the rebuild deterministic; keeping a decoder
@@ -661,8 +637,6 @@ final class CfMotoVideoSource: XIAOMAVideoFrameSource, @unchecked Sendable {
         // Outside the lock: invalidate waits for the decoder to drain, and the frame callbacks it
         // waits on take this lock.
         retired?.invalidate()
-        queue.invalidateKeyframe()
-        queue.resynchronize()
         log?("🅲 resynchronize：解码器已重建，准备请求关键帧")
         requestKeyframeIfUseful()
     }
@@ -830,7 +804,6 @@ final class CfMotoVideoSource: XIAOMAVideoFrameSource, @unchecked Sendable {
     }
 
     func mediaStopped() {
-        queue.flush()
     }
 
     func shutdown() {
@@ -849,20 +822,17 @@ final class CfMotoVideoSource: XIAOMAVideoFrameSource, @unchecked Sendable {
         oldDecoder?.invalidate()
         oldEncoder?.invalidate()
         oldPad?.invalidate()
-        queue.close()
     }
 
     /// Re-arm after `shutdown()`.
     ///
-    /// `shutdown()` latches `stopped` and closes the frame queue so a stale session cannot
-    /// leak frames into the next one; a later `start()` therefore has to undo both before
-    /// `prepare` can encode again. Upstream 1.0.83 only ever tore the source down for good,
-    /// so this has no counterpart there.
+    /// `shutdown()` latches `stopped` so a stale session cannot leak frames into the next one;
+    /// a later `start()` therefore has to undo that before `prepare` can encode again.
+    /// Upstream 1.0.83 only ever tore the source down for good, so this has no counterpart there.
     func restart() {
         lock.lock()
         stopped = false
         lock.unlock()
-        queue.reopen()
     }
 
     // MARK: - CarPlay input
@@ -875,14 +845,12 @@ final class CfMotoVideoSource: XIAOMAVideoFrameSource, @unchecked Sendable {
             lock.lock(); nonH264 += 1; lock.unlock()
             return
         }
-        let isPicture = carriesPicture(data)
         let now = Date()
         lock.lock()
         inbound += 1
         let gap = now.timeIntervalSince(lastInboundAt)
         lastInboundAt = now
         let inboundCount = inbound
-        if isPicture { noteSourceLocked(bytes: data.count) }
         lock.unlock()
         if gap > 2 {
             log?("🅰 CarPlay 距上一帧 \(String(format: "%.1f", gap)) 秒才来新帧（累计 \(inboundCount) 帧）")
@@ -890,11 +858,9 @@ final class CfMotoVideoSource: XIAOMAVideoFrameSource, @unchecked Sendable {
         logCarPlayStreamOnce(data)
         lock.lock()
         let reject = stopped || pending >= bufferDepth
-        if reject { skipping = !skipping }
         if !reject { pending += 1 }
-        let needIDR = skipping
         lock.unlock()
-        if needIDR { requestKeyframeIfUseful() }
+        if reject { requestKeyframeIfUseful() }
         guard !reject else { diagnose("input dropped by backpressure (pending=\(pending))"); return }
 
         work.async { [weak self] in
@@ -1011,6 +977,7 @@ final class CfMotoVideoSource: XIAOMAVideoFrameSource, @unchecked Sendable {
     private func decode(_ data: Data, keyframe: Bool) -> CVPixelBuffer? {
         var picture: [Data] = []
         var sawParameterSet = false
+        var hasPicture = false
 
         do {
             for unit in try AnnexB.units(in: data) {
@@ -1022,7 +989,16 @@ final class CfMotoVideoSource: XIAOMAVideoFrameSource, @unchecked Sendable {
                     }
                 } else {
                     picture.append(unit)
+                    // 与 append 里删除的 carriesPicture 判断对齐：只有类型 1/5 的图像片才算
+                    // 「来了一帧新画面」，SEI/AUD 等杂项不计入 source 窗口。
+                    if let type = VideoCodec.h264.nalType(unit), type == 1 || type == 5 {
+                        hasPicture = true
+                    }
                 }
+            }
+            // 把 source 计数窗口的写回放到 NAL 拆分之后统一做，省掉 append 里的逐字节预扫。
+            if hasPicture {
+                lock.lock(); noteSourceLocked(bytes: data.count); lock.unlock()
             }
             // A missing decoder must always mean "rebuild needed". The field log showed the two can
             // disagree (decoder nil while the gate was false), and then the rebuild branch is skipped
@@ -1052,7 +1028,7 @@ final class CfMotoVideoSource: XIAOMAVideoFrameSource, @unchecked Sendable {
                     requestKeyframeIfUseful()
                     return nil
                 }
-                guard ProcessInfo.processInfo.systemUptime - lastCodecFailure >= 0.5 else {
+                guard lock.withLock({ ProcessInfo.processInfo.systemUptime - lastCodecFailure >= 0.5 }) else {
                     lock.lock(); dropCooldown += 1; lock.unlock()
                     requestKeyframeIfUseful()
                     return nil
@@ -1120,8 +1096,10 @@ final class CfMotoVideoSource: XIAOMAVideoFrameSource, @unchecked Sendable {
             waitingForIDR = true
             lock.unlock()
             broken?.invalidate()
+            lock.lock()
             lastCodecFailure = ProcessInfo.processInfo.systemUptime
-            lock.lock(); decodeErrors += 1; lock.unlock()
+            decodeErrors += 1
+            lock.unlock()
             diagnose("decode failed: \(error.localizedDescription)")
             requestKeyframeIfUseful()
             return nil
@@ -1152,6 +1130,7 @@ final class CfMotoVideoSource: XIAOMAVideoFrameSource, @unchecked Sendable {
                                           keyframeSeconds: settings.keyframeIntervalSeconds) { [weak self] outcome in
                     guard let self else { return }
                     self.lock.lock(); self.encodedResult = outcome; self.lock.unlock()
+                    self.encodeSemaphore.signal()
                 }
                 encodedResult = nil
                 // 新编码器会话没有参考帧，下一帧必须强制 IDR（P 帧模式下尤为重要，
@@ -1170,6 +1149,10 @@ final class CfMotoVideoSource: XIAOMAVideoFrameSource, @unchecked Sendable {
             let keyframeWanted = force || allIntraOn || lock.withLock { waitingForIDR } || stale
             // image 已经由 process() 完成 letterbox / 内容缩放（fittedBuffer），这里直接编码，
             // 避免二次缩放。
+            // 编码前清掉上一帧遗留的信号与结果，避免旧帧串到本次（信号量替代忙等轮询）。
+            while encodeSemaphore.wait(timeout: .now()) == .success {}
+            lock.lock(); encodedResult = nil; lock.unlock()
+
             try encoder.encode(image,
                                presentationTime: CMTime(seconds: now, preferredTimescale: 1_000_000),
                                forceKeyframe: keyframeWanted)
@@ -1178,12 +1161,10 @@ final class CfMotoVideoSource: XIAOMAVideoFrameSource, @unchecked Sendable {
             // complete() returns when VideoToolbox has finished, but the callback that carries the
             // access unit runs on its own thread and may land a moment later. Reading the box once,
             // immediately, lost every frame after the first: the late result was then consumed by the
-            // *next* encode, so each read saw nil. Wait for it, briefly.
+            // *next* encode, so each read saw nil. Wait for it, briefly, on a semaphore.
             var outcome = lock.withLock { encodedResult }
             if outcome == nil {
-                let deadline = ProcessInfo.processInfo.systemUptime + 0.25
-                while outcome == nil, ProcessInfo.processInfo.systemUptime < deadline {
-                    Thread.sleep(forTimeInterval: 0.002)
+                if encodeSemaphore.wait(timeout: DispatchTime.now() + 0.25) == .success {
                     outcome = lock.withLock { encodedResult }
                 }
             }
@@ -1203,7 +1184,7 @@ final class CfMotoVideoSource: XIAOMAVideoFrameSource, @unchecked Sendable {
             waitingForIDR = true
             lock.unlock()
             broken?.invalidate()
-            lastCodecFailure = ProcessInfo.processInfo.systemUptime
+            lock.lock(); lastCodecFailure = ProcessInfo.processInfo.systemUptime; lock.unlock()
             diagnose("encode failed: \(error.localizedDescription)")
             return nil
         }
@@ -1275,6 +1256,15 @@ final class CfMotoVideoSource: XIAOMAVideoFrameSource, @unchecked Sendable {
         }
         CVBufferPropagateAttachments(image, buffer)
 
+        // 无叠加层且是 420v 时，用 vImage 直接缩放平面（Y + 交错 CbCr），省掉 CIContext 的
+        // YUV→RGB→YUV 往返；不满足条件或 vImage 失败则回退下面的 CIContext 路径。
+        if activeOverlay == nil, activeToast == nil,
+           srcFormat == kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange,
+           scalePlanar420v(image, into: buffer, width: width, height: height,
+                           contentW: contentW, contentH: contentH) {
+            return buffer
+        }
+
         let source = CIImage(cvPixelBuffer: image)
         // 渲染输出沿用源画面的色彩空间。CarPlay 视频是 BT.709；若 buffer 缺色彩空间附件
         // 导致 colorSpace 为 nil，显式回退到 BT.709，而不是 DeviceRGB(sRGB)，避免轻微色偏。
@@ -1304,6 +1294,70 @@ final class CfMotoVideoSource: XIAOMAVideoFrameSource, @unchecked Sendable {
         context.render(canvas, to: buffer, bounds: bounds,
                        colorSpace: outputColorSpace)
         return buffer
+    }
+
+    /// 用 vImage 对 420v 双平面做纯缩放并居中到黑底画布（黑边 Y=16/Cb=128/Cr=128）。
+    /// 只处理 420v 且尺寸为偶数的情形；任何一步失败返回 false，让调用方回退 CIContext。
+    private func scalePlanar420v(_ image: CVPixelBuffer, into buffer: CVPixelBuffer,
+                                 width: Int, height: Int, contentW: Int, contentH: Int) -> Bool {
+        guard CVPixelBufferGetPixelFormatType(image) == kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange,
+              CVPixelBufferGetPlaneCount(image) >= 2,
+              CVPixelBufferGetPlaneCount(buffer) >= 2 else { return false }
+        let srcW = CVPixelBufferGetWidth(image)
+        let srcH = CVPixelBufferGetHeight(image)
+        let srcChromaW = CVPixelBufferGetWidthOfPlane(image, 1)
+        let srcChromaH = CVPixelBufferGetHeightOfPlane(image, 1)
+        guard srcW > 0, srcH > 0, srcChromaW > 0, srcChromaH > 0,
+              srcW % 2 == 0, srcH % 2 == 0 else { return false }
+
+        let fit = min(Double(contentW) / Double(srcW), Double(contentH) / Double(srcH))
+        var scaledW = min(width, Int((Double(srcW) * fit).rounded()))
+        var scaledH = min(height, Int((Double(srcH) * fit).rounded()))
+        scaledW = max(2, scaledW & ~1)
+        scaledH = max(2, scaledH & ~1)
+        var offsetX = ((width - scaledW) / 2) & ~1
+        var offsetY = ((height - scaledH) / 2) & ~1
+        guard scaledW >= 2, scaledH >= 2, offsetX >= 0, offsetY >= 0,
+              offsetX + scaledW <= width, offsetY + scaledH <= height else { return false }
+
+        CVPixelBufferLockBaseAddress(image, [])
+        CVPixelBufferLockBaseAddress(buffer, [])
+        defer {
+            CVPixelBufferUnlockBaseAddress(buffer, [])
+            CVPixelBufferUnlockBaseAddress(image, [])
+        }
+
+        guard let srcY = CVPixelBufferGetBaseAddressOfPlane(image, 0),
+              let srcCbCr = CVPixelBufferGetBaseAddressOfPlane(image, 1),
+              let dstY = CVPixelBufferGetBaseAddressOfPlane(buffer, 0),
+              let dstCbCr = CVPixelBufferGetBaseAddressOfPlane(buffer, 1) else { return false }
+
+        let srcYRow = CVPixelBufferGetBytesPerRowOfPlane(image, 0)
+        let srcCbCrRow = CVPixelBufferGetBytesPerRowOfPlane(image, 1)
+        let dstYRow = CVPixelBufferGetBytesPerRowOfPlane(buffer, 0)
+        let dstCbCrRow = CVPixelBufferGetBytesPerRowOfPlane(buffer, 1)
+
+        // 先把整个输出填成 video range 黑（Y=16、Cb/Cr=128），再往居中区域写缩放结果。
+        memset(dstY, 16, dstYRow * CVPixelBufferGetHeightOfPlane(buffer, 0))
+        memset(dstCbCr, 128, dstCbCrRow * CVPixelBufferGetHeightOfPlane(buffer, 1))
+
+        let dstYRegion = dstY.advanced(by: offsetY * dstYRow + offsetX)
+        let dstCbCrRegion = dstCbCr.advanced(by: (offsetY / 2) * dstCbCrRow + offsetX)
+
+        var srcYBuffer = vImage_Buffer(data: srcY, height: vImagePixelCount(srcH),
+                                       width: vImagePixelCount(srcW), rowBytes: srcYRow)
+        var dstYBuffer = vImage_Buffer(data: dstYRegion, height: vImagePixelCount(scaledH),
+                                       width: vImagePixelCount(scaledW), rowBytes: dstYRow)
+        var srcCbCrBuffer = vImage_Buffer(data: srcCbCr, height: vImagePixelCount(srcChromaH),
+                                          width: vImagePixelCount(srcChromaW), rowBytes: srcCbCrRow)
+        var dstCbCrBuffer = vImage_Buffer(data: dstCbCrRegion, height: vImagePixelCount(scaledH / 2),
+                                          width: vImagePixelCount(scaledW / 2), rowBytes: dstCbCrRow)
+
+        let yError = vImageScale_Planar8(&srcYBuffer, &dstYBuffer, nil, vImage_Flags(kvImageNoFlags))
+        guard yError == kvImageNoError else { return false }
+        let cbcrError = vImageScale_CbCr8(&srcCbCrBuffer, &dstCbCrBuffer, nil, vImage_Flags(kvImageNoFlags))
+        guard cbcrError == kvImageNoError else { return false }
+        return true
     }
 
     /// 把 BSD 姿态 + 盲区条放到画布顶部（CIImage 左下原点，y 大 = 画面顶部），铺满宽留边距。
@@ -1336,29 +1390,38 @@ final class CfMotoVideoSource: XIAOMAVideoFrameSource, @unchecked Sendable {
 /// moment later, which silently dropped almost every frame. `take` waits briefly for it.
 private final class DecodeBox: @unchecked Sendable {
     private let lock = NSLock()
+    private let gate = DispatchSemaphore(value: 0)
     private var image: CVPixelBuffer?
     private var failure: Error?
 
     func set(image: CVPixelBuffer) {
-        lock.lock(); if self.image == nil { self.image = image }; lock.unlock()
+        lock.lock()
+        let first = self.image == nil
+        if first { self.image = image }
+        lock.unlock()
+        if first { gate.signal() }
     }
 
     func set(error: Error) {
-        lock.lock(); if failure == nil { failure = error }; lock.unlock()
+        lock.lock()
+        let first = failure == nil
+        if first { failure = error }
+        lock.unlock()
+        if first { gate.signal() }
     }
 
     var error: Error? { lock.lock(); defer { lock.unlock() }; return failure }
 
     func take(timeout: TimeInterval = 0.05) -> CVPixelBuffer? {
-        let deadline = ProcessInfo.processInfo.systemUptime + timeout
+        let deadline = DispatchTime.now() + timeout
         while true {
             lock.lock()
             let value = image
             if value != nil { image = nil }   // consume: one picture answers one frame
             lock.unlock()
             if let value { return value }
-            if ProcessInfo.processInfo.systemUptime >= deadline { return nil }
-            Thread.sleep(forTimeInterval: 0.002)
+            // 没有画面时等信号，而不是 2ms 忙等；超时保持原有 timeout 语义。
+            if gate.wait(timeout: deadline) == .timedOut { return nil }
         }
     }
 }

@@ -140,25 +140,6 @@ public enum XIAOMAPhoneClientInfoReply {
         return o
     }
 
-    /// Convenience: reply for `profile`, signing `huid` with `signer`.
-    /// A signer failure (HUID > 117 bytes) yields `encryptedHUID: ""` and a loud log instead of
-    /// Android's silent "handler error" with no reply.
-    public static func build(phone: XIAOMAPhoneIdentity, huid: String?, signer: XIAOMAHuidSigner, profile: XIAOMABikeProfile,
-                             forceTouch: Bool, forceNonTouch: Bool) -> XIAOMAOrderedJSONObject {
-        var sig = ""
-        if let huid, !huid.isEmpty {
-            do {
-                sig = try signer.encryptedHUID(huid)
-            } catch {
-                XIAOMALog.e("LINK", "[:10922] !! 加密 HUID 失败（\(huid.utf8.count) 字节）：\(error)——发送空串")
-            }
-        }
-        let touch = profile.appendsScreenTouchKey &&
-            advertisesScreenTouch(profileSupportsTouch: profile.supportsScreenTouch, forceTouch: forceTouch, forceNonTouch: forceNonTouch)
-        return build(phone: phone, publicKeyBase64: signer.publicKeyBase64, encryptedHUID: sig,
-                     supportFunction: profile.supportFunction, appendScreenTouch: touch)
-    }
-
     /// The 0x10011 frame carrying `reply` (org.json `toString()` bytes, UTF-8).
     public static func frame(_ reply: XIAOMAOrderedJSONObject) -> XIAOMAPxcFrame {
         XIAOMAPxcFrame(cmd: XIAOMAPxcCmd.clientInfoReply, payload: reply.jsonData)

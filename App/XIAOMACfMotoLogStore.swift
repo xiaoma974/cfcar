@@ -40,17 +40,14 @@ final class CfMotoLogStore {
         Self.removeStaleLogs(at: fileURL)
 
         // Rotate once so a long ride cannot fill the phone.
-        if let size = try? FileManager.default.attributesOfItem(atPath: fileURL.path)[.size] as? Int,
-           size > maximumFileBytes {
-            let previous = fileURL.deletingPathExtension().appendingPathExtension("log.1")
-            try? FileManager.default.removeItem(at: previous)
-            try? FileManager.default.moveItem(at: fileURL, to: previous)
+        rotateLocked()
+        if handle == nil {
+            if !FileManager.default.fileExists(atPath: fileURL.path) {
+                FileManager.default.createFile(atPath: fileURL.path, contents: nil)
+            }
+            handle = try? FileHandle(forWritingTo: fileURL)
+            handle?.seekToEndOfFile()
         }
-        if !FileManager.default.fileExists(atPath: fileURL.path) {
-            FileManager.default.createFile(atPath: fileURL.path, contents: nil)
-        }
-        handle = try? FileHandle(forWritingTo: fileURL)
-        handle?.seekToEndOfFile()
         append("==== 会话开始 ====")
         append(Self.environment())
         // A crash from the previous run is the most useful thing in the file.
@@ -75,6 +72,22 @@ final class CfMotoLogStore {
         }
     }
 
+    /// 当前 `.log` 超过 1MB 时滚动：把当前文件移到 `.log.1`（旧的 `.log.1` 直接删掉），再建一个新的
+    /// `.log` 并重新打开写句柄。调用方必须已持有 `lock`。总占盘被硬性限制在 `.log` + `.log.1` 两个文件。
+    private func rotateLocked() {
+        guard let fileURL else { return }
+        let size = (try? FileManager.default.attributesOfItem(atPath: fileURL.path)[.size] as? Int) ?? 0
+        guard size > maximumFileBytes else { return }
+        try? handle?.close()
+        handle = nil
+        let previous = fileURL.deletingPathExtension().appendingPathExtension("log.1")
+        try? FileManager.default.removeItem(at: previous)
+        try? FileManager.default.moveItem(at: fileURL, to: previous)
+        FileManager.default.createFile(atPath: fileURL.path, contents: nil)
+        handle = try? FileHandle(forWritingTo: fileURL)
+        handle?.seekToEndOfFile()
+    }
+
     /// Device and build context, so a log sent from a phone identifies itself.
     static func environment() -> String {
         let info = Bundle.main.infoDictionary
@@ -95,6 +108,7 @@ final class CfMotoLogStore {
             lines.removeFirst(drop)
             firstIndex += drop
         }
+        rotateLocked()
         if let data = (line + "\n").data(using: .utf8) { try? handle?.write(contentsOf: data) }
         lock.unlock()
     }

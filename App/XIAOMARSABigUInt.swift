@@ -455,11 +455,16 @@ struct XIAOMARSAMontgomery {
 
     /// base^exponent mod n (4-bit fixed window).
     func power(_ base: XIAOMARSABigUInt, _ exponent: XIAOMARSABigUInt) -> XIAOMARSABigUInt {
-        if exponent.isZero { return .one }
+        XIAOMARSABigUInt(limbs: fromMontgomery(powerMontgomeryForm(base, exponent)))
+    }
+
+    /// base^exponent mod n, still in Montgomery form (returned value·R ≡ base^exponent mod n).
+    func powerMontgomeryForm(_ base: XIAOMARSABigUInt, _ exponent: XIAOMARSABigUInt) -> [UInt32] {
+        if exponent.isZero { return toMontgomery(.one) }
         let reduced = XIAOMARSABigUInt.divMod(base.limbs, n).remainder
-        if reduced.isEmpty { return .zero }
+        if reduced.isEmpty { return [UInt32](repeating: 0, count: k) }
         let baseM = multiply(padded(reduced), padded(r2)) // base·R mod n
-        let oneM = multiply(padded([1]), padded(r2)) // R mod n
+        let oneM = toMontgomery(.one)                     // R mod n
         var table = [[UInt32]](repeating: oneM, count: 16)
         table[1] = baseM
         for i in 2 ..< 16 { table[i] = multiply(table[i - 1], baseM) }
@@ -481,7 +486,17 @@ struct XIAOMARSAMontgomery {
             }
             i -= 4
         }
-        let out = multiply(result, padded([1])) // leave Montgomery form
-        return XIAOMARSABigUInt(limbs: out)
+        return result
+    }
+
+    /// a·R mod n (a reduced mod n first).
+    func toMontgomery(_ a: XIAOMARSABigUInt) -> [UInt32] {
+        let reduced = XIAOMARSABigUInt.divMod(a.limbs, n).remainder
+        return multiply(padded(reduced), padded(r2))
+    }
+
+    /// a·R⁻¹ mod n (leaves Montgomery form).
+    func fromMontgomery(_ a: [UInt32]) -> [UInt32] {
+        multiply(padded(a), padded([1]))
     }
 }

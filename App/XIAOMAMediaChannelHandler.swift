@@ -38,6 +38,10 @@ public final class XIAOMAMediaChannelHandler: @unchecked Sendable {
     private let encoderParameters: @Sendable (XIAOMABikeProfile, XIAOMAVideoCanvas) -> XIAOMAEncoderParameters
     private let mayServeFrames: @Sendable () -> Bool
     private let touchSink: @Sendable (XIAOMAPxcTouchFrame) -> Void
+    /// 连续多次 114 都没拉到画面时的退避（LOG-12）：超过阈值就睡几十毫秒，避免 dash 立刻再拉形成高频空转。
+    private var consecutiveMissed = 0
+    private let missedBackoffThreshold = 5
+    private let missedBackoffNanos: UInt64 = 30_000_000
 
     /// - Parameters:
     ///   - framePullTimeout: how long a 114 may wait in `XIAOMAVideoFrameSource.nextFrame`.
@@ -160,7 +164,11 @@ public final class XIAOMAMediaChannelHandler: @unchecked Sendable {
         stats.recordPull()
         guard let frame = await frameSource.nextFrame(timeout: framePullTimeout) else {
             stats.recordMissedPull()
+            consecutiveMissed += 1
             XIAOMALog.shared.throttled("no-frame-\(tag)", interval: 1, .warn, "LINK", "[\(tag)] [车机→手机] REQ_RV_DATA_NEXT(114)：没有就绪的画面")
+            if consecutiveMissed >= missedBackoffThreshold {
+                try? await Task.sleep(nanoseconds: missedBackoffNanos)
+            }
             return [.pullMissed]
         }
         guard !frame.accessUnit.isEmpty else {
@@ -170,6 +178,7 @@ public final class XIAOMAMediaChannelHandler: @unchecked Sendable {
             return [.pullMissed]
         }
         let bytes = frame.wireBytes
+        consecutiveMissed = 0
         try await write(bytes) // ONE write: [size i32 LE][Annex-B AU]
         let n = stats.recordFrameSent(wireBytes: bytes.count, keyframe: frame.isKeyframe)
         if n <= 5 || n % 60 == 0 {

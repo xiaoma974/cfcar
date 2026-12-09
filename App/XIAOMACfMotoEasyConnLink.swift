@@ -278,14 +278,17 @@ final class CfMotoOutput {
         // Core knows why a session ended (watchdog, peer closed, handshake rejected) but reports it
         // through its own XIAOMALog. Forward the link-relevant lines into our store, otherwise a field log
         // shows "reconnecting" with no reason.
+        #if DEBUG
+        // 全量镜像手机↔车机的每一条 LINK/NET 收发（心跳/拉帧已在各自 handler 里节流）。release 下不打，
+        // 避免高频镜像把文件日志撑满（LOG-6）。
         if logSubscription == nil {
             logSubscription = XIAOMALog.shared.subscribe { [weak self] line in
                 guard let self, self.lock.withLock({ self.link != nil }) else { return }
                 guard line.tag == "LINK" || line.tag == "NET" else { return }
-                // 全量镜像手机↔车机的每一条收发（心跳/拉帧已在各自 handler 里节流）。
                 self.store.append("[\(line.tag)] \(line.message)")
             }
         }
+        #endif
 
         log("==== EasyConn 目标 \(dash.isEmpty ? "网关" : dash):\(port) · profile=legacy · 测试图案\(testPattern ? "开" : "关") ====")
         // 每次启动都记一份当下的网络身份：Wi-Fi 名用预设值（系统 SSID 需定位授权与 wifi-info
@@ -372,6 +375,9 @@ final class CfMotoOutput {
                     self.log("车机 \(CfMotoTuning.connectTimeoutMinutes) 分钟没连上，自动停止 CarPlay")
                     self.onGiveUp?()
                 }
+                #if DEBUG
+                // 3 秒一次的高频计数器 / 诊断日志只在 debug 打；release 下不再刷 store（LOG-6）。
+                // 「连不上自动停止」的判断在上方，仍然照常执行。
                 let (state, stats) = self.lock.withLock { (self.lastState, self.lastStats) }
                 if let stats {
                     // The link publishes stats less often than this ticker runs, so an unchanged
@@ -401,6 +407,7 @@ final class CfMotoOutput {
                     self.log("[画面] \(self.lock.withLock { self.source }.counters)")
                     self.lastSilenceSeconds = 0
                 }
+                #endif
                 // Counters go to the log view only. Raising the status label here would rebuild the
                 // settings table every few seconds, which fights the log field the rider is reading.
             }

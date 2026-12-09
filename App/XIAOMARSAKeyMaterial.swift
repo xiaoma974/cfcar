@@ -206,14 +206,19 @@ enum XIAOMARSAPrimes {
         let s = nMinus1.trailingZeroBitCount
         let d = nMinus1.shiftedRight(by: s)
         let two = XIAOMARSABigUInt(2)
+        // One Montgomery context per Miller-Rabin: n0inv and R² mod n are computed once and reused
+        // for every round and for the inner squarings (mont.multiply, no full division).
+        let mont = XIAOMARSAMontgomery(modulus: n)
+        let oneM = mont.toMontgomery(.one)          // R mod n
+        let nMinus1M = mont.toMontgomery(nMinus1)   // (n-1)·R mod n
         outer: for _ in 0 ..< rounds {
             let a = XIAOMARSABigUInt.random(in: two, nMinus1, using: &rng) // [2, n-2]
-            var x = a.power(d, modulus: n)
-            if x == .one || x == nMinus1 { continue }
+            var x = mont.powerMontgomeryForm(a, d)  // a^d · R mod n
+            if x == oneM || x == nMinus1M { continue }
             for _ in 1 ..< max(s, 1) {
-                x = (x * x) % n
-                if x == nMinus1 { continue outer }
-                if x == .one { return false }
+                x = mont.multiply(x, x)             // (x²)·R mod n
+                if x == nMinus1M { continue outer }
+                if x == oneM { return false }
             }
             return false
         }

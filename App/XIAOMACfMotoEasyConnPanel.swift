@@ -537,10 +537,48 @@ final class CfMotoEasyConnPanel {
         contentScaleLabel.numberOfLines = 0
     }
 
+    /// 即时生效的画面参数快照：只有这些字段变化才需要 reloadTuning（重建编码器）。
+    private struct ImmediateTuningSnapshot: Equatable {
+        var bitrateMbps: Double
+        var frameRate: Int
+        var keyframeSeconds: Double
+        var forceBaseline: Bool
+        var staticPadEnabled: Bool
+        var staticPFrame: Bool
+        var bufferDepth: Int
+        var idrWaitSeconds: Double
+        var staticIdleSeconds: Double
+        var staticPadMinSavingPct: Int
+        var staticPadMaxMbps: Double
+        var staticPadQuality: Double
+        var allIntra: Bool
+    }
+
+    private static func immediateTuningSnapshot() -> ImmediateTuningSnapshot {
+        ImmediateTuningSnapshot(
+            bitrateMbps: CfMotoTuning.bitrateMbps,
+            frameRate: CfMotoTuning.frameRate,
+            keyframeSeconds: CfMotoTuning.keyframeSeconds,
+            forceBaseline: CfMotoTuning.forceBaseline,
+            staticPadEnabled: CfMotoTuning.staticPadEnabled,
+            staticPFrame: CfMotoTuning.staticPFrame,
+            bufferDepth: CfMotoTuning.bufferDepth,
+            idrWaitSeconds: CfMotoTuning.idrWaitSeconds,
+            staticIdleSeconds: CfMotoTuning.staticIdleSeconds,
+            staticPadMinSavingPct: CfMotoTuning.staticPadMinSavingPct,
+            staticPadMaxMbps: CfMotoTuning.staticPadMaxMbps,
+            staticPadQuality: CfMotoTuning.staticPadQuality,
+            allIntra: CfMotoTuning.allIntra
+        )
+    }
+
     @objc private func commitTuning() {
+        let oldImmediate = Self.immediateTuningSnapshot()
+
         if let value = number(bitrateField) { CfMotoTuning.bitrateMbps = value }
         if let value = Int((fpsField.text ?? "").trimmingCharacters(in: .whitespaces)) { CfMotoTuning.frameRate = value }
         if let value = number(keyframeField) { CfMotoTuning.keyframeSeconds = value }
+        // 下面三个字段只保存、下次启动才生效，不触发编码器重建。
         if let value = number(canvasWaitField) { CfMotoTuning.canvasWaitSeconds = value }
         let rawCanvas = (canvasField.text ?? "").trimmingCharacters(in: .whitespaces)
         if rawCanvas.isEmpty {
@@ -568,7 +606,10 @@ final class CfMotoEasyConnPanel {
         if let value = Int((connectTimeoutField.text ?? "").trimmingCharacters(in: .whitespaces)) {
             CfMotoTuning.connectTimeoutMinutes = value
         }
-        output?.reloadTuning()
+
+        if Self.immediateTuningSnapshot() != oldImmediate {
+            output?.reloadTuning()
+        }
         refreshFields()
         onChange?()
     }

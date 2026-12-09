@@ -370,6 +370,8 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
     private var carPlaySessionStarted = false
     /// EasyConn：本次连接已经按这个画布尺寸重启过一次，避免车机反复报尺寸造成重启循环。
     private var canvasRestartedFor: String?
+    /// EasyConn：上次因画布变化重启 CarPlay 的时间，30 秒内不再因画布抖动重启（跨会话保留）。
+    private var lastCanvasRestartAt: Date?
     /// 春风卡片的标题/说明/图标要跟着选择变：选 EasyConn 时用 1.0.83 那套文案。
     private var cfmotoCardLabels: ConnectionCardLabels?
     /// 春风 EasyConn 首页实时读数（版式照 1.0.83）：启动按钮下方 4 行、预览下方 1 行。
@@ -385,6 +387,9 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
     private var latestBsdAttitude = BsdRadarBLE.Attitude()
     private var bsdRadarConnected = false
     private var bsdConnectionState: BsdRadarBLE.ConnectionState = .idle
+    /// 最近一次推给视频源的 BSD 叠加图，用于跳过 20Hz 姿态下重复推送同一张（或重复 nil）。
+    private var lastBsdOverlayImage: CGImage?
+    private var lastBsdOverlayWasNil = false
     private let bsdLogView = UITextView()
     private var bsdLogLines: [String] = []
     private let bsdDataView = UITextView()
@@ -1326,14 +1331,14 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
             guard let self else { return }
             self.latestBsdWarning = warning
             guard self.bsdRadarConnected else { return }
-            self.receiver.setBsdRadarOverlay(self.bsdOverlay.render(warning, self.latestBsdAttitude))
+            self.pushBsdOverlay(self.bsdOverlay.render(warning, self.latestBsdAttitude))
             self.updateBsdDataView()
         }
         bsdRadar.onAttitude = { [weak self] attitude in
             guard let self else { return }
             self.latestBsdAttitude = attitude
             guard self.bsdRadarConnected else { return }
-            self.receiver.setBsdRadarOverlay(self.bsdOverlay.render(self.latestBsdWarning, attitude))
+            self.pushBsdOverlay(self.bsdOverlay.render(self.latestBsdWarning, attitude))
             self.updateBsdDataView()
         }
         bsdRadar.onState = { [weak self] state in self?.appendBsdLogLine("状态：" + state) }
@@ -1363,7 +1368,7 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
             self.appendBsdLogLine(self.bsdRadarStatusDetail())
             if !self.bsdRadarConnected {
                 self.bsdOverlay.clear()
-                self.receiver.setBsdRadarOverlay(nil)
+                self.pushBsdOverlay(nil)
             }
             self.reloadVisibleSettings()
         }
@@ -2905,6 +2910,10 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
                       preservingProjectionActivity: Bool = false, allowInstrumentAutoRestart: Bool = false) {
         if !preservingProjectionActivity { endProjectionActivity() }
         handlebarBluetooth.stop()
+        // 只暂停外围 BLE 扫描、保留用户开关：stop() 也会被自动重启路径复用，若用 stop() 会误关开关。
+        bsdRadar.suspend()
+        remoteKeypad.stopScanning()
+        handlebarProbe.stop()
         if !keepVehicleNavigation { stopVehicleProjection() }
         instrumentAutoStartGeneration = UUID()
         instrumentAutoStartSuppressed = allowInstrumentAutoRestart ? nil : instrumentAutoStartEndpoint()?.key
@@ -2918,6 +2927,7 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
         carPlaySessionStarted = false
         canvasRestartedFor = nil
         receiver.easyConnOutput.onProbeFailed = nil
+        receiver.easyConnOutput.onCanvas = nil
         networkStartupTask?.cancel()
         networkStartupTask = nil
         waitingForNetwork = false
@@ -3283,7 +3293,13 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
         guard liveDisplay?.width != canvas.width || liveDisplay?.height != canvas.height else { return }
         // 同一尺寸只重启一次，避免车机反复报尺寸造成重启循环。
         guard canvasRestartedFor != size else { return }
+        // 全局最小重启间隔：车机 A/B 尺寸抖动时 30 秒内最多按画布变化重启一次（跨会话保留）。
+        if let last = lastCanvasRestartAt, Date().timeIntervalSince(last) < 30 {
+            log("车机分辨率抖动（\(size)），距上次画布重启不足 30 秒，忽略避免反复重启 CarPlay")
+            return
+        }
         canvasRestartedFor = size
+        lastCanvasRestartAt = Date()
         let currentText = liveDisplay.map { "\($0.width)×\($0.height)" } ?? "未知"
         log("车机分辨率变了：\(currentText) → \(size)，重启 CarPlay 对齐")
         restartCarPlay(reason: "车机分辨率变为 \(size)")
@@ -3800,6 +3816,21 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
         }
     }
 
+    /// 只把「有变化」的 BSD 叠加图推给视频源：render 为 nil 不重复推 nil，render 复用缓存位图也不重复推。
+    private func pushBsdOverlay(_ image: CGImage?) {
+        if let image {
+            if let last = lastBsdOverlayImage, last === image { return }
+            lastBsdOverlayImage = image
+            lastBsdOverlayWasNil = false
+            receiver.setBsdRadarOverlay(image)
+        } else {
+            if lastBsdOverlayWasNil { return }
+            lastBsdOverlayWasNil = true
+            lastBsdOverlayImage = nil
+            receiver.setBsdRadarOverlay(nil)
+        }
+    }
+
     private func updateBsdDataView() {
         guard bsdDataView.window != nil else { return }
         let now = Date().timeIntervalSinceReferenceDate
@@ -3930,6 +3961,10 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
         instrumentAutoStartTimer?.invalidate(); instrumentAutoStartTimer = nil
         updateCheckTask?.cancel()
         receiverBrowser.stop()
+        // 进后台只暂停外围 BLE 扫描、保留开关，回前台/下次投屏仍按开关恢复。
+        bsdRadar.suspend()
+        remoteKeypad.stopScanning()
+        handlebarProbe.stop()
         guard running else { return }
         // iOS 在后台撤销硬件编码器：先通知 EasyConn 引擎，避免回前台报 -12903（对齐 stable-1.0.82）。
         if outputMode == .cfmotoEasyConn { receiver.easyConnOutput.setBackgrounded(true) }

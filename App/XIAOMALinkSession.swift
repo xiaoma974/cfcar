@@ -292,18 +292,23 @@ final class XIAOMALinkSession: @unchecked Sendable {
 
         // 2. Listen on all three ports BEFORE probing.
         for port in XIAOMALinkSession.listenPorts {
-            do {
-                let listener = try await network.listen(port: port)
-                let ok: Bool = withLock {
-                    if alive { listeners[port] = listener }
-                    return alive
+            var listener: (any XIAOMAStreamListener)?
+            var lastError: Error?
+            for attempt in 1 ... 2 {
+                do {
+                    listener = try await network.listen(port: port)
+                    lastError = nil
+                    break
+                } catch {
+                    lastError = error
+                    // 快速 stop→start 时，旧 session 的 run() 可能还没关闭刚 bind 的端口（偶发
+                    // EADDRINUSE）。让出 150ms 再试一次，通常就绑上了。
+                    guard attempt == 1, await XIAOMALinkIO.sleep(0.15), isAlive else { break }
                 }
-                if !ok {
-                    listener.close()
-                    return
-                }
-            } catch {
-                XIAOMALog.e("LINK", "监听 :\(port) 失败：\(error)")
+            }
+            guard let listener else {
+                guard isAlive else { return } // 会话已停：直接退出，别误报端口占用
+                XIAOMALog.e("LINK", "监听 :\(port) 失败：\(lastError.map { "\($0)" } ?? "unknown")")
                 XIAOMALog.e("LINK", "!! 端口被别的 App 占用（通常是官方春风/EasyConnect）。把它从后台划掉再重连——EasyConn 需要 [10922, 10921, 10920] 端口。")
                 let (opened, ts): ([any XIAOMAStreamListener], [Task<Void, Never>]) = withLock {
                     setStateLocked(.failed(.portInUse(port)))
@@ -316,6 +321,14 @@ final class XIAOMALinkSession: @unchecked Sendable {
                 }
                 opened.forEach { $0.close() }
                 ts.forEach { $0.cancel() }
+                return
+            }
+            let ok: Bool = withLock {
+                if alive { listeners[port] = listener }
+                return alive
+            }
+            if !ok {
+                listener.close()
                 return
             }
         }

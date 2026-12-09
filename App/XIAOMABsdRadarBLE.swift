@@ -104,6 +104,7 @@ final class BsdRadarBLE: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
     private var started = false
     private var connecting = false
     private var connected = false
+    private var scanStopWork: DispatchWorkItem?
     /// Tracks 按 sequence 重组的分包缓冲。
     private var pendingTracks: (sequence: UInt8, parts: [UInt8: Data])?
     /// Message 按 sequence 重组的分包缓冲。
@@ -131,6 +132,7 @@ final class BsdRadarBLE: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
             Self.isEnabled = false
             connecting = false
             connected = false
+            scanStopWork?.cancel(); scanStopWork = nil
             central?.stopScan()
             if let peripheral {
                 peripheral.delegate = nil
@@ -197,9 +199,32 @@ final class BsdRadarBLE: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
         }
         if connected { return }
         deliverConnection(.scanning)
-        report("正在扫描 BSD 盲区雷达…")
+        report("正在扫描 BSD 盲区雷达…（10 秒自动停止）")
         central.scanForPeripherals(withServices: [UUIDs.service],
                                    options: [CBCentralManagerScanOptionAllowDuplicatesKey: false])
+        scanStopWork?.cancel()
+        let work = DispatchWorkItem { [weak self] in self?.finishScan() }
+        scanStopWork = work
+        queue.asyncAfter(deadline: .now() + 10, execute: work)
+    }
+
+    /// 扫描超时/提前结束：停止扫描；没连上就回到 idle（对齐蓝牙遥控的 10 秒上限）。
+    private func finishScan() {
+        scanStopWork?.cancel(); scanStopWork = nil
+        central?.stopScan()
+        if peripheral?.state == .connected {
+            deliverConnection(.connected)
+        } else {
+            deliverConnection(.idle)
+            report("扫描结束")
+        }
+    }
+
+    /// 暂停扫描但保留开关状态（投屏停止/进后台时省电；下次 setup 仍按 isEnabled 恢复）。
+    func suspend() {
+        queue.async { [self] in
+            finishScan()
+        }
     }
 
     func centralManagerDidUpdateState(_ central: CBCentralManager) {
@@ -211,6 +236,7 @@ final class BsdRadarBLE: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
         guard started, self.peripheral == nil else { return }
         let name = peripheral.name ?? advertisementData[CBAdvertisementDataLocalNameKey] as? String ?? ""
         guard name.uppercased().hasPrefix("BSD-") else { return }
+        scanStopWork?.cancel(); scanStopWork = nil
         central.stopScan()
         self.peripheral = peripheral
         peripheral.delegate = self

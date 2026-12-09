@@ -50,8 +50,15 @@ public final class XIAOMALog: @unchecked Sendable {
 
     /// Max lines kept in memory.
     public var capacity: Int = 5000
-    /// Lines below this level are dropped.
-    public var minimumLevel: XIAOMALogLevel = .debug
+    /// Lines below this level are dropped. Debug builds keep everything; release builds only keep
+    /// `.info` and above by default (the app can still override this at runtime).
+    public var minimumLevel: XIAOMALogLevel = {
+        #if DEBUG
+        return .debug
+        #else
+        return .info
+        #endif
+    }()
     /// Applied on export (and optionally on display). Set by the app to `XIAOMALogRedactor.redact`.
     public var redactor: (@Sendable (String) -> String)?
     /// Also print to stdout (useful in tests / Xcode console).

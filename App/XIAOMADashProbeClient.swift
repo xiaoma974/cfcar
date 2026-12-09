@@ -159,15 +159,34 @@ struct XIAOMADashProbeClient: Sendable {
         return true
     }
 
-    /// Sequential connect scan (Android `scanOpenPorts`), result ordered with 10930 first.
+    /// Bounded-concurrency connect scan (Android `scanOpenPorts`), result ordered with 10930 first.
+    /// Probes in batches of 16 so the worst case (21 ports × 0.35 s) drops from ~7.4 s to ~2 rounds.
     func scanOpenPorts(host: String, ports: ClosedRange<UInt16>, timeout: TimeInterval,
                        shouldContinue: @Sendable () -> Bool) async -> [UInt16] {
         XIAOMALog.i("LINK", "[扫描] 正在扫 \(host) 的 \(ports.lowerBound)–\(ports.upperBound) 端口…")
+        let all = Array(ports)
+        let batch = 16
         var open: [UInt16] = []
-        for port in ports {
+        var index = 0
+        while index < all.count {
             guard shouldContinue() else { break }
-            if await isPortOpen(host: host, port: port, timeout: timeout) { open.append(port) }
+            let chunk = Array(all[index ..< min(index + batch, all.count)])
+            let found: [UInt16] = await withTaskGroup(of: UInt16?.self) { group in
+                for port in chunk {
+                    group.addTask { [self] in
+                        await isPortOpen(host: host, port: port, timeout: timeout) ? port : nil
+                    }
+                }
+                var batchOpen: [UInt16] = []
+                for await port in group {
+                    if let port { batchOpen.append(port) }
+                }
+                return batchOpen
+            }
+            open += found
+            index += chunk.count
         }
+        open.sort()
         XIAOMALog.i("LINK", open.isEmpty ? "[扫描] 没扫到开着的端口" : "[扫描] 开着的端口：\(open)")
         return open.sorted { a, b in (a == XIAOMAPxcProbe.port ? 0 : 1, a) < (b == XIAOMAPxcProbe.port ? 0 : 1, b) }
     }

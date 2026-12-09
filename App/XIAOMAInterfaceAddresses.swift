@@ -38,6 +38,7 @@ public struct XIAOMAInterfaceAddress: Sendable, Equatable, Hashable, CustomStrin
     public var prefixLength: Int? {
         guard let m = XIAOMAInterfaceAddresses.parseIPv4(netmask) else { return nil }
         let ones = m.nonzeroBitCount
+        if ones == 32 { return 32 } // 0xFFFFFFFF = /32，避免下面 m << 32 触发位移量越界 trap。
         let contiguous = ones == 0 ? m == 0 : (m >> UInt32(32 - ones)) == (UInt32.max >> UInt32(32 - ones)) && (m << UInt32(ones)) == 0
         return contiguous ? ones : nil
     }
