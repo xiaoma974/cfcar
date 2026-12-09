@@ -1291,7 +1291,10 @@ final class CfMotoVideoSource: XIAOMAVideoFrameSource, @unchecked Sendable {
                 translationX: (CGFloat(width) - sourceW * fit) / 2,
                 y: (CGFloat(height) - sourceH * fit) / 2))
         let bounds = CGRect(x: 0, y: 0, width: width, height: height)
-        var canvas: CIImage = placed
+        // CIContext 渲染到 YUV(420v) 时，CIImage 四周的透明区域可能被填成绿色（色度平面=0），
+        // 而不是黑色。先叠一个不透明黑底，保证 letterbox 边是真正的黑（Y=16/Cb=128/Cr=128）。
+        let black = CIImage(color: CIColor(red: 0, green: 0, blue: 0)).cropped(to: bounds)
+        var canvas: CIImage = placed.composited(over: black)
         if let overlay = activeOverlay {
             canvas = Self.composite(CIImage(cgImage: overlay), over: canvas, in: bounds)
         }
