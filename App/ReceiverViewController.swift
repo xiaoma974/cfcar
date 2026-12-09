@@ -1701,7 +1701,28 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
         }
         if let cfmoto = cfmotoProfile {
             let icon = ReceiverConfiguration.iconSizes[max(0, iconSizeControl.selectedSegmentIndex)].widthMM
-            // 按偶数对齐：H.264 4:2:0 不接受 515 这样的奇数高度。
+            // EasyConn：渲染 CarPlay 就按车机画布（1.0.83 逻辑）。5 寸 / 6.2 寸是官方原生路径，保持原样。
+            if outputMode == .cfmotoEasyConn {
+                // CarPlay 源帧率固定 30 FPS：EasyConn 自己的值，不复用 6.2 寸 profile 的 sourceFPS。
+                let carPlaySourceFPS = 30
+                // EasyConn 默认画布写死 1024×512（150SCF 已知画布），不复用 6.2 寸 profile 的尺寸。
+                var width = 1024, height = 512
+                // 固定画布优先：车手指定，车机无权改。
+                if let pinned = CfMotoTuning.canvasOverrideSize {
+                    return DisplayPlan(width: pinned.width, height: pinned.height,
+                                       fps: carPlaySourceFPS, codec: .h264, iconWidthMM: icon)
+                }
+                // 上次会话记住的车机画布覆盖默认值（1.0.83 的 negotiatedCfMotoCanvas）。
+                if let stored = UserDefaults.standard.string(forKey: "cfmotoCanvas") {
+                    let parts = stored.lowercased().split(separator: "x")
+                    if parts.count == 2, let w = Int(parts[0]), let h = Int(parts[1]), w >= 320, h >= 320 {
+                        width = w / 2 * 2; height = h / 2 * 2
+                    }
+                }
+                return DisplayPlan(width: width, height: height,
+                                   fps: carPlaySourceFPS, codec: .h264, iconWidthMM: icon)
+            }
+            // 5 寸 / 6.2 寸（官方原生）：按偶数对齐（H.264 4:2:0 不接受奇数高度）。
             return DisplayPlan(width: cfmoto.encodeWidth, height: cfmoto.encodeHeight,
                                fps: cfmoto.sourceFPS, codec: .h264, iconWidthMM: icon)
         }
@@ -2066,15 +2087,6 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
         let plan = planDisplay(for: screen)
         config.rightHandDrive = driveControl.selectedSegmentIndex == 1
         config.width = plan.width; config.height = plan.height
-        // EasyConn 的 CarPlay 渲染尺寸必须跟编码画布一致：固定画布优先，否则跟车机协商画布。
-        // 这里直接改 config（NativeReceiver 用 config 决定 displaySize），fire 里的 live 覆盖是无效的。
-        if outputMode == .cfmotoEasyConn {
-            if let pinned = CfMotoTuning.canvasOverrideSize {
-                config.width = pinned.width; config.height = pinned.height
-            } else if let canvas = receiver.easyConnOutput.negotiatedCanvas {
-                config.width = canvas.width; config.height = canvas.height
-            }
-        }
         config.maxFPS = plan.fps; config.videoCodec = plan.codec
         config.widthPhysicalMM = plan.iconWidthMM
         config.viewArea = DisplayViewArea.load(output: outputMode.rawValue)
