@@ -2911,9 +2911,9 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
         if !preservingProjectionActivity { endProjectionActivity() }
         handlebarBluetooth.stop()
         // 只暂停外围 BLE 扫描、保留用户开关：stop() 也会被自动重启路径复用，若用 stop() 会误关开关。
+        // 注意：handlebarProbe 只走音量通道、不连蓝牙，且锁屏时才生效，这里不能停它。
         bsdRadar.suspend()
         remoteKeypad.stopScanning()
-        handlebarProbe.stop()
         if !keepVehicleNavigation { stopVehicleProjection() }
         instrumentAutoStartGeneration = UUID()
         instrumentAutoStartSuppressed = allowInstrumentAutoRestart ? nil : instrumentAutoStartEndpoint()?.key
@@ -3962,9 +3962,9 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
         updateCheckTask?.cancel()
         receiverBrowser.stop()
         // 进后台只暂停外围 BLE 扫描、保留开关，回前台/下次投屏仍按开关恢复。
+        // 注意：handlebarProbe 只走音量通道、不连蓝牙，锁屏（dataProtection 关闭）正是它的工作场景，绝不能在这里停。
         bsdRadar.suspend()
         remoteKeypad.stopScanning()
-        handlebarProbe.stop()
         guard running else { return }
         // iOS 在后台撤销硬件编码器：先通知 EasyConn 引擎，避免回前台报 -12903（对齐 stable-1.0.82）。
         if outputMode == .cfmotoEasyConn { receiver.easyConnOutput.setBackgrounded(true) }
