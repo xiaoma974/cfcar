@@ -278,9 +278,7 @@ final class CfMotoOutput {
         // Core knows why a session ended (watchdog, peer closed, handshake rejected) but reports it
         // through its own XIAOMALog. Forward the link-relevant lines into our store, otherwise a field log
         // shows "reconnecting" with no reason.
-        #if DEBUG
-        // 全量镜像手机↔车机的每一条 LINK/NET 收发（心跳/拉帧已在各自 handler 里节流）。release 下不打，
-        // 避免高频镜像把文件日志撑满（LOG-6）。
+        // 全量镜像手机↔车机的每一条 LINK/NET 收发（心跳/拉帧已在各自 handler 里节流）。
         if logSubscription == nil {
             logSubscription = XIAOMALog.shared.subscribe { [weak self] line in
                 guard let self, self.lock.withLock({ self.link != nil }) else { return }
@@ -288,7 +286,6 @@ final class CfMotoOutput {
                 self.store.append("[\(line.tag)] \(line.message)")
             }
         }
-        #endif
 
         log("==== EasyConn 目标 \(dash.isEmpty ? "网关" : dash):\(port) · profile=legacy · 测试图案\(testPattern ? "开" : "关") ====")
         // 每次启动都记一份当下的网络身份：Wi-Fi 名用预设值（系统 SSID 需定位授权与 wifi-info

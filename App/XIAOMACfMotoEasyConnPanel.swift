@@ -59,6 +59,7 @@ final class CfMotoEasyConnPanel {
     private let canvasWaitField = CfMotoEasyConnPanel.numberField("4", decimal: false)
     private let canvasField = CfMotoEasyConnPanel.plainField("1024*512")
     private let profileMenu = ChoiceMenu(items: CfMotoEncodeProfile.allCases.map(\.title))
+    private let hardwareDecodeSwitch = UISwitch()
     private let staticPadSwitch = UISwitch()
     private let pFrameSwitch = UISwitch()
     private let allIntraSwitch = UISwitch()
@@ -121,7 +122,7 @@ final class CfMotoEasyConnPanel {
         }
         portField.addTarget(self, action: #selector(commitPort), for: .editingDidEnd)
         portField.addTarget(self, action: #selector(commitPort), for: .editingDidEndOnExit)
-        for toggle in [staticPadSwitch, allIntraSwitch, pFrameSwitch] {
+        for toggle in [hardwareDecodeSwitch, staticPadSwitch, allIntraSwitch, pFrameSwitch] {
             toggle.addTarget(self, action: #selector(commitTuning), for: .valueChanged)
         }
         profileMenu.addAction(UIAction { [weak self] _ in self?.commitTuning() }, for: .valueChanged)
@@ -224,6 +225,7 @@ final class CfMotoEasyConnPanel {
             .field(CWL("启动等待画布（秒）"), canvasWaitField, placeholder: "4"),
             .field(CWL("固定画布（留空跟随车机）"), canvasField, placeholder: "1024*512"),
             .control(CWL("编码档位"), profileMenu),
+            .control(CWL("硬件解码优先（省 CPU）"), hardwareDecodeSwitch),
             .field(CWL("缓存深度（帧）"), bufferDepthField, placeholder: "6"),
             .field(CWL("等关键帧上限（秒）"), idrWaitField, placeholder: "2.0"),
             .control(CWL("强制全关键帧"), allIntraSwitch),
@@ -249,6 +251,7 @@ final class CfMotoEasyConnPanel {
             .note(CWL("等待画布：开机时最多等车机几秒来报屏幕尺寸。只有开机画面老糊才调大，一般不用动。")),
             .note(CWL("固定画布：填「宽*高」（比如 1024*512），星号用键盘输入；留空 = 自动跟车机走。只有画面比例不对或糊了，才填车机的真实分辨率。改完需停止再启动 CarPlay 生效。")),
             .note(CWL("编码档位：Baseline 兼容最稳（老车机用）；Main 均衡；High 最省流量（春风车机实测支持）。正常选 High，花屏再退回 Baseline。")),
+            .note(CWL("硬件解码优先：开 = 用系统硬解省电省 CPU，但锁屏/后台可能被系统收回后自动切回软解；关 = 全程软解最稳（默认）。")),
             .note(CWL("缓存深度：画面缓存几帧。默认 6 是均衡值，不用动。")),
             .note(CWL("等关键帧上限：画面卡住后最多用旧画面撑几秒才刷新。默认 2 秒就行。")),
             .note(CWL("全关键帧：每一帧都是完整画面，不怕丢帧、不怕花屏，但流量翻倍。开启后「静止发 P 帧」「静止补帧」都不再生效。链路正常就不用开。")),
@@ -548,6 +551,7 @@ final class CfMotoEasyConnPanel {
         var keyframeSeconds: Double
         var quality: Double
         var encodeProfile: CfMotoEncodeProfile
+        var hardwareDecode: Bool
         var staticPadEnabled: Bool
         var staticPFrame: Bool
         var bufferDepth: Int
@@ -566,6 +570,7 @@ final class CfMotoEasyConnPanel {
             keyframeSeconds: CfMotoTuning.keyframeSeconds,
             quality: CfMotoTuning.quality,
             encodeProfile: CfMotoTuning.encodeProfile,
+            hardwareDecode: CfMotoTuning.hardwareDecode,
             staticPadEnabled: CfMotoTuning.staticPadEnabled,
             staticPFrame: CfMotoTuning.staticPFrame,
             bufferDepth: CfMotoTuning.bufferDepth,
@@ -601,6 +606,7 @@ final class CfMotoEasyConnPanel {
         if CfMotoEncodeProfile.allCases.indices.contains(profileMenu.selectedSegmentIndex) {
             CfMotoTuning.encodeProfile = CfMotoEncodeProfile.allCases[profileMenu.selectedSegmentIndex]
         }
+        CfMotoTuning.hardwareDecode = hardwareDecodeSwitch.isOn
         CfMotoTuning.staticPadEnabled = staticPadSwitch.isOn
         CfMotoTuning.staticPFrame = pFrameSwitch.isOn
         if let value = Int((bufferDepthField.text ?? "").trimmingCharacters(in: .whitespaces)) { CfMotoTuning.bufferDepth = value }
@@ -644,6 +650,7 @@ final class CfMotoEasyConnPanel {
             canvasField.text = ""
         }
         profileMenu.selectedSegmentIndex = CfMotoEncodeProfile.allCases.firstIndex(of: CfMotoTuning.encodeProfile) ?? 0
+        hardwareDecodeSwitch.isOn = CfMotoTuning.hardwareDecode
         staticPadSwitch.isOn = CfMotoTuning.staticPadEnabled
         pFrameSwitch.isOn = CfMotoTuning.staticPFrame
         bufferDepthField.text = "\(CfMotoTuning.bufferDepth)"

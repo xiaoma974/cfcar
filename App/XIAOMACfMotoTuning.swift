@@ -126,6 +126,13 @@ enum CfMotoTuning {
         set { defaults.set(clamp(newValue, 0.5, 1.0), forKey: Key.quality) }
     }
 
+    /// 硬件解码优先：开 = VideoToolbox 硬解（省 CPU，后台被系统撤销后自动回退软解）；
+    /// 关 = 写死软解（锁屏最稳，与现状一致）。默认关。
+    static var hardwareDecode: Bool {
+        get { defaults.object(forKey: Key.hardwareDecode) as? Bool ?? false }
+        set { defaults.set(newValue, forKey: Key.hardwareDecode) }
+    }
+
     /// Minimum size saving the pad must show before it replaces the normal keyframe, in percent.
     ///
     /// 0 accepts any pad that is smaller; higher only takes clear savings. Default 30 turned out
@@ -309,6 +316,7 @@ enum CfMotoTuning {
         static let staticPadMax = "cfmotoTuningStaticPadMax"
         static let staticPadQuality = "cfmotoTuningStaticPadQuality"
         static let quality = "cfmotoTuningQuality"
+        static let hardwareDecode = "cfmotoTuningHardwareDecode"
         static let bufferDepth = "cfmotoTuningBufferDepth"
         static let idrWait = "cfmotoTuningIDRWait"
         static let staticIdle = "cfmotoTuningStaticIdle"
@@ -316,7 +324,7 @@ enum CfMotoTuning {
         static let connectTimeout = "cfmotoTuningConnectTimeout"
         static let contentScale = "cfmotoTuningContentScale"
         static let all = [bitrate, frameRate, keyframe, baseline, encodeProfile, canvasWait, canvasOverride, staticPad,
-                          staticPadMinSaving, staticPadMax, staticPadQuality, quality, bufferDepth, idrWait, staticIdle, allIntra,
+                          staticPadMinSaving, staticPadMax, staticPadQuality, quality, hardwareDecode, bufferDepth, idrWait, staticIdle, allIntra,
                           connectTimeout, contentScale, staticPFrame]
     }
 

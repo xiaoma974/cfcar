@@ -208,6 +208,9 @@ final class CfMotoVideoSource: XIAOMAVideoFrameSource, @unchecked Sendable {
     private var staticPadOn = false
     /// Cached copy of CfMotoTuning.staticPFrame: 静止时发 skip P 帧（对标春风 6.2）还是补帧 IDR。
     private var staticPFrameOn = false
+    /// 当前解码器用硬解还是软解。初始跟随 CfMotoTuning.hardwareDecode；硬解失败时自动回退软解，
+    /// 回前台 resynchronize 时再重置回设置值。
+    private var decoderHardware = false
     /// Latest static-pad outcome, for the line under the bitrate readout.
     private var lastPadNote = ""
     /// How many times the current pad has been served since it was generated.
@@ -316,6 +319,7 @@ final class CfMotoVideoSource: XIAOMAVideoFrameSource, @unchecked Sendable {
         let stalePadForTuning = padEncoder
         staticPadOn = CfMotoTuning.staticPadEnabled
         staticPFrameOn = CfMotoTuning.staticPFrame
+        decoderHardware = CfMotoTuning.hardwareDecode
         bufferDepth = CfMotoTuning.bufferDepth
         idrGiveUpAfter = CfMotoTuning.idrWaitSeconds
         staticIdleSeconds = CfMotoTuning.staticIdleSeconds
@@ -633,6 +637,8 @@ final class CfMotoVideoSource: XIAOMAVideoFrameSource, @unchecked Sendable {
         waitingForIDR = true
         decoderNeedsKeyframe = true
         decoderWaitingSince = Date()
+        // 回前台重新按设置走：硬解之前可能已在后台被回退成软解，这里重置回去。
+        decoderHardware = CfMotoTuning.hardwareDecode
         lock.unlock()
         // Outside the lock: invalidate waits for the decoder to drain, and the frame callbacks it
         // waits on take this lock.
@@ -1038,7 +1044,9 @@ final class CfMotoVideoSource: XIAOMAVideoFrameSource, @unchecked Sendable {
                 }
                 // Build outside the lock: a throwing initialiser must not leave it held.
                 let freshBox = DecodeBox()
+                let useHardware = lock.withLock { decoderHardware }
                 let rebuilt = try EasyConnH264Decoder(configuration: parameters.decoderConfigurationRecord(),
+                    hardwareDecode: useHardware,
                     output: { freshBox.set(image: $0) },
                     failure: { freshBox.set(error: $0) })
                 lock.lock()
@@ -1094,8 +1102,17 @@ final class CfMotoVideoSource: XIAOMAVideoFrameSource, @unchecked Sendable {
             let broken = decoder
             decoder = nil
             waitingForIDR = true
+            // 硬解失败自动回退软解：后台/锁屏时系统会作废硬解器，回退后下一个关键帧用软解重建。
+            var fellBackToSoftware = false
+            if decoderHardware {
+                decoderHardware = false
+                fellBackToSoftware = true
+            }
             lock.unlock()
             broken?.invalidate()
+            if fellBackToSoftware {
+                log?("硬解失败（\(error)），已回退软解")
+            }
             lock.lock()
             lastCodecFailure = ProcessInfo.processInfo.systemUptime
             decodeErrors += 1

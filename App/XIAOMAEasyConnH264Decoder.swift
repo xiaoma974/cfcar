@@ -47,12 +47,13 @@ final class EasyConnH264Decoder {
 
     init(
         configuration: Data,
+        hardwareDecode: Bool = false,
         output: @escaping (CVPixelBuffer) -> Void,
         failure: @escaping (Error) -> Void
     ) throws {
         callbackBox.output = output
         callbackBox.failure = failure
-        try configure(configuration: configuration)
+        try configure(configuration: configuration, hardwareDecode: hardwareDecode)
     }
 
     deinit { invalidate() }
@@ -140,7 +141,7 @@ final class EasyConnH264Decoder {
         callbackBox.failure = nil
     }
 
-    private func configure(configuration: Data) throws {
+    private func configure(configuration: Data, hardwareDecode: Bool) throws {
         let parsed = try EasyConnAVCConfigurationRecord(data: configuration)
         nalUnitHeaderLength = parsed.nalUnitHeaderLength
         let retainedSets = parsed.parameterSets.map { $0 as NSData }
@@ -167,10 +168,10 @@ final class EasyConnH264Decoder {
             decompressionOutputCallback: easyConnDecompressionCallback,
             decompressionOutputRefCon: Unmanaged.passUnretained(callbackBox).toOpaque()
         )
-        // iOS may invalidate a hardware decoder when the phone locks. This low-resolution
-        // secondary output uses the system software decoder where the public switch exists.
+        // 硬解优先：不传 specification（系统默认硬解，后台可能被撤销后由调用方回退软解）。
+        // 软解：显式禁用硬件加速（iOS 17+ 公开开关），锁屏/后台最稳。
         var specification: CFDictionary?
-        if #available(iOS 17.0, macOS 10.9, *) {
+        if #available(iOS 17.0, macOS 10.9, *), !hardwareDecode {
             specification = [kVTVideoDecoderSpecification_EnableHardwareAcceleratedVideoDecoder: false] as CFDictionary
         }
         var created: VTDecompressionSession?
