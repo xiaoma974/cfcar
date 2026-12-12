@@ -16,6 +16,32 @@ import Foundation
 ///
 /// Everything here is read when a session prepares the encoder, so a change applies to the next
 /// session and - for the encoder keys - immediately, because the encoder is rebuilt.
+
+/// H.264 编码档位（EasyConn 视频通道手动覆盖）。默认 Baseline，与旧「强制 Baseline」开关的
+/// 默认值一致；Main / High 压缩率更高，春风车机实测支持 High（官方 APP 用 High）。
+enum CfMotoEncodeProfile: String, CaseIterable {
+    case baseline
+    case main
+    case high
+
+    var title: String {
+        switch self {
+        case .baseline: return CWL("Baseline（兼容最稳）")
+        case .main: return CWL("Main（均衡）")
+        case .high: return CWL("High（最省流量）")
+        }
+    }
+
+    /// 映射到 EasyConn 编码器的 ProfileLevel。
+    var encoderLevel: EasyConnH264Encoder.ProfileLevel {
+        switch self {
+        case .baseline: return .baseline31
+        case .main: return .mainAuto
+        case .high: return .highAuto
+        }
+    }
+}
+
 enum CfMotoTuning {
     private static var defaults: UserDefaults { .standard }
 
@@ -93,6 +119,13 @@ enum CfMotoTuning {
         set { defaults.set(clamp(newValue, 0.05, 0.5), forKey: Key.staticPadQuality) }
     }
 
+    /// 主编码器压缩质量（0.5 = 最软/最省码率，1 = 最高画质）。降一点能省码率，文字/地图略软。
+    /// 默认 1.0（与现状一致）。范围 0.5 ... 1.0。
+    static var quality: Double {
+        get { clamp(double(for: .quality, fallback: 1.0), 0.5, 1.0) }
+        set { defaults.set(clamp(newValue, 0.5, 1.0), forKey: Key.quality) }
+    }
+
     /// Minimum size saving the pad must show before it replaces the normal keyframe, in percent.
     ///
     /// 0 accepts any pad that is smaller; higher only takes clear savings. Default 30 turned out
@@ -114,11 +147,20 @@ enum CfMotoTuning {
         set { defaults.set(newValue, forKey: Key.staticPFrame) }
     }
 
-    /// On by default: Baseline 3.1 (the proven-safe profile); off selects Main profile (leaner,
-    /// but some dash decoders glitch on it). 默认开：与 1.0.82 一致，最稳。
-    static var forceBaseline: Bool {
-        get { defaults.object(forKey: Key.baseline) as? Bool ?? true }
-        set { defaults.set(newValue, forKey: Key.baseline) }
+    /// H.264 编码档位（默认 Baseline，与旧「强制 Baseline 开关」的默认一致）。
+    /// 旧值迁移：旧的 `cfmotoTuningBaseline`（Bool）开=Baseline、关=Main。
+    static var encodeProfile: CfMotoEncodeProfile {
+        get {
+            if let raw = defaults.string(forKey: Key.encodeProfile),
+               let profile = CfMotoEncodeProfile(rawValue: raw) {
+                return profile
+            }
+            if let old = defaults.object(forKey: Key.baseline) as? Bool {
+                return old ? .baseline : .main
+            }
+            return .baseline
+        }
+        set { defaults.set(newValue.rawValue, forKey: Key.encodeProfile) }
     }
 
     // MARK: Start-up
@@ -166,7 +208,7 @@ enum CfMotoTuning {
         let scale = contentScale < 0.999 ? String(format: " · 内容缩放 %.0f%%", contentScale * 100) : ""
         return String(format: "%.1f Mbps · %d fps · 关键帧 %.1f 秒 · %@ · 等待画布 %.0f 秒",
                       bitrateMbps, frameRate, keyframeSeconds,
-                      forceBaseline ? "Baseline 3.1" : "Main profile",
+                      encodeProfile.title,
                       canvasWaitSeconds) + extras + pad + intra + pFrame + stop + scale
     }
 
@@ -174,9 +216,9 @@ enum CfMotoTuning {
     static var fullSummary: String {
         let canvas = canvasOverrideSize.map { "\($0.width)×\($0.height)" } ?? "跟随车机"
         let pad = staticPadEnabled ? String(format: "开（%.1f Mbps · 上限 %.1f Mbps · q %.2f · 门槛 %d%%）", staticPadMbps, staticPadMaxMbps, staticPadQuality, staticPadMinSavingPct) : "关"
-        return String(format: "码率 %.1f Mbps · 帧率 %d · 关键帧 %.1f 秒 · 等待画布 %.0f 秒 · 固定画布 %@ · Baseline %@ · 静止补帧 %@ · 缓存 %d 帧 · 等关键帧 %.1f 秒 · 静止判定 %.2f 秒 · 全关键帧 %@ · 静止发 P 帧 %@ · 连不上停 %@ · 内容缩放 %.0f%%",
+        return String(format: "码率 %.1f Mbps · 帧率 %d · 关键帧 %.1f 秒 · 等待画布 %.0f 秒 · 固定画布 %@ · 档位 %@ · 静止补帧 %@ · 缓存 %d 帧 · 等关键帧 %.1f 秒 · 静止判定 %.2f 秒 · 全关键帧 %@ · 静止发 P 帧 %@ · 连不上停 %@ · 内容缩放 %.0f%%",
                       bitrateMbps, frameRate, keyframeSeconds, canvasWaitSeconds, canvas,
-                      forceBaseline ? "开" : "关", pad, bufferDepth, idrWaitSeconds, staticIdleSeconds,
+                      encodeProfile.title, pad, bufferDepth, idrWaitSeconds, staticIdleSeconds,
                       allIntra ? "开" : "关", staticPFrame ? "开" : "关",
                       connectTimeoutMinutes > 0 ? "\(connectTimeoutMinutes) 分钟" : "关",
                       contentScale * 100)
@@ -258,6 +300,7 @@ enum CfMotoTuning {
         static let frameRate = "cfmotoTuningFPS"
         static let keyframe = "cfmotoTuningKeyframe"
         static let baseline = "cfmotoTuningBaseline"
+        static let encodeProfile = "cfmotoTuningEncodeProfile"
         static let canvasWait = "cfmotoTuningCanvasWait"
         static let canvasOverride = "cfmotoTuningCanvasOverride"
         static let staticPad = "cfmotoTuningStaticPad"
@@ -265,18 +308,19 @@ enum CfMotoTuning {
         static let staticPFrame = "cfmotoTuningStaticPFrame"
         static let staticPadMax = "cfmotoTuningStaticPadMax"
         static let staticPadQuality = "cfmotoTuningStaticPadQuality"
+        static let quality = "cfmotoTuningQuality"
         static let bufferDepth = "cfmotoTuningBufferDepth"
         static let idrWait = "cfmotoTuningIDRWait"
         static let staticIdle = "cfmotoTuningStaticIdle"
         static let allIntra = "cfmotoTuningAllIntra"
         static let connectTimeout = "cfmotoTuningConnectTimeout"
         static let contentScale = "cfmotoTuningContentScale"
-        static let all = [bitrate, frameRate, keyframe, baseline, canvasWait, canvasOverride, staticPad,
-                          staticPadMinSaving, staticPadMax, staticPadQuality, bufferDepth, idrWait, staticIdle, allIntra,
+        static let all = [bitrate, frameRate, keyframe, baseline, encodeProfile, canvasWait, canvasOverride, staticPad,
+                          staticPadMinSaving, staticPadMax, staticPadQuality, quality, bufferDepth, idrWait, staticIdle, allIntra,
                           connectTimeout, contentScale, staticPFrame]
     }
 
-    private enum Field { case bitrate, frameRate, keyframe, canvasWait, idrWait, staticIdle, bufferDepth, staticPadMinSaving, staticPadMax, staticPadQuality, connectTimeout, contentScale }
+    private enum Field { case bitrate, frameRate, keyframe, canvasWait, idrWait, staticIdle, bufferDepth, staticPadMinSaving, staticPadMax, staticPadQuality, quality, connectTimeout, contentScale }
 
     private static func double(for field: Field, fallback: Double) -> Double {
         switch field {
@@ -287,6 +331,7 @@ enum CfMotoTuning {
         case .staticIdle: return defaults.object(forKey: Key.staticIdle) as? Double ?? fallback
         case .staticPadMax: return defaults.object(forKey: Key.staticPadMax) as? Double ?? fallback
         case .staticPadQuality: return defaults.object(forKey: Key.staticPadQuality) as? Double ?? fallback
+        case .quality: return defaults.object(forKey: Key.quality) as? Double ?? fallback
         case .contentScale: return defaults.object(forKey: Key.contentScale) as? Double ?? fallback
         default: return fallback
         }

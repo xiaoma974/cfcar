@@ -148,10 +148,12 @@ final class EasyConnH264Encoder {
     /// `mainAuto` switches to Main profile for better compression, for dashes that decode Main.
     /// `baseline31` pins Baseline 3.1, which the official CFMOTO app and the Android reference
     /// client emit; some dash decoders validate the level, so callers can pin it.
+    /// `highAuto` switches to High profile (the production CFMOTO app emits High; best compression).
     enum ProfileLevel {
         case auto
         case mainAuto
         case baseline31
+        case highAuto
     }
 
     init(width: Int, height: Int, fps: Int, bitrate: Int, profileLevel: ProfileLevel = .auto,
@@ -242,6 +244,7 @@ final class EasyConnH264Encoder {
             switch profileLevel {
             case .baseline31: level = kVTProfileLevel_H264_Baseline_3_1
             case .mainAuto:   level = kVTProfileLevel_H264_Main_AutoLevel
+            case .highAuto:   level = kVTProfileLevel_H264_High_AutoLevel
             case .auto:       level = kVTProfileLevel_H264_Baseline_AutoLevel
             }
             try set(kVTCompressionPropertyKey_ProfileLevel, value: level)

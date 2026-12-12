@@ -300,7 +300,7 @@ final class CfMotoVideoSource: XIAOMAVideoFrameSource, @unchecked Sendable {
         tuned.bitrate = CfMotoTuning.bitrate
         tuned.frameRate = CfMotoTuning.frameRate
         tuned.keyframeIntervalSeconds = CfMotoTuning.keyframeSeconds
-        tuned.forceBaseline = CfMotoTuning.forceBaseline
+        tuned.forceBaseline = (CfMotoTuning.encodeProfile == .baseline)
         return tuned
     }
 
@@ -405,7 +405,7 @@ final class CfMotoVideoSource: XIAOMAVideoFrameSource, @unchecked Sendable {
              String(format: " · 实际编码 %.1f Mbps @ %d fps · 关键帧 %.1f 秒 · %@",
                     Double(effective.bitrate) / 1_000_000, effective.frameRate,
                     effective.keyframeIntervalSeconds,
-                    effective.forceBaseline ? "Baseline 3.1" : "Main profile"))
+                    CfMotoTuning.encodeProfile.title))
         if sizeChanged {
             // A keyframe of the previous canvas must never answer a pull for this one: a cached
             // access unit from the old size would decode as garbage on the dash.
@@ -465,7 +465,7 @@ final class CfMotoVideoSource: XIAOMAVideoFrameSource, @unchecked Sendable {
                 padEncoder = try EasyConnH264Encoder(
                     width: canvas.width, height: canvas.height,
                     fps: encoderSettings.frameRate, bitrate: CfMotoTuning.staticPadBitrate,
-                    profileLevel: CfMotoTuning.forceBaseline ? .baseline31 : .mainAuto,
+                    profileLevel: CfMotoTuning.encodeProfile.encoderLevel,
                     // Bias quantisation directly: a lone keyframe after idle would otherwise ignore
                     // the bitrate target entirely.
                     quality: CfMotoTuning.staticPadQuality,
@@ -1126,7 +1126,8 @@ final class CfMotoVideoSource: XIAOMAVideoFrameSource, @unchecked Sendable {
                 // the lock instead of a local variable captured by the escaping closure.
                 encoder = try EasyConnH264Encoder(width: canvas.width, height: canvas.height,
                                           fps: settings.frameRate, bitrate: settings.bitrate,
-                                          profileLevel: CfMotoTuning.forceBaseline ? .baseline31 : .mainAuto,
+                                          profileLevel: CfMotoTuning.encodeProfile.encoderLevel,
+                                          quality: CfMotoTuning.quality,
                                           keyframeSeconds: settings.keyframeIntervalSeconds) { [weak self] outcome in
                     guard let self else { return }
                     self.lock.lock(); self.encodedResult = outcome; self.lock.unlock()
