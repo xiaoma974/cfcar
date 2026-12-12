@@ -133,6 +133,9 @@ final class EasyConnH264Encoder {
     /// encoder: AverageBitRate alone does not cap a lone keyframe after an idle period, but Quality
     /// biases quantisation directly, so one frame comes out small without rate-control history.
     private let quality: Double?
+    /// 画质优先：true = 设 Quality=1.0 且不设码率限制（无脑最高画质，码率自由）；
+    /// false = 不设 Quality、按 AverageBitRate/DataRateLimits 控制码率（与最早一致）。
+    private let qualityPriority: Bool
     /// Seconds between forced IDRs, passed straight to VideoToolbox.
     ///
     /// It used to be hard-wired to one second here while the settings page claimed to control it,
@@ -157,11 +160,12 @@ final class EasyConnH264Encoder {
     }
 
     init(width: Int, height: Int, fps: Int, bitrate: Int, profileLevel: ProfileLevel = .auto,
-         quality: Double? = nil, keyframeSeconds: Double = 1.0,
+         quality: Double? = nil, qualityPriority: Bool = false, keyframeSeconds: Double = 1.0,
          output: @escaping (Result<EasyConnEncodedFrame, Error>) -> Void) throws {
         self.fps = fps
         self.profileLevel = profileLevel
         self.quality = quality
+        self.qualityPriority = qualityPriority
         self.keyframeSeconds = keyframeSeconds
         callbackBox.handler = output
 
@@ -248,10 +252,15 @@ final class EasyConnH264Encoder {
             case .auto:       level = kVTProfileLevel_H264_Baseline_AutoLevel
             }
             try set(kVTCompressionPropertyKey_ProfileLevel, value: level)
-            // Best effort: not every encoder honours Quality, and a rejected property must not
-            // cost us the session.
-            if let quality { try? set(kVTCompressionPropertyKey_Quality, value: quality as CFNumber) }
-            try set(kVTCompressionPropertyKey_AverageBitRate, value: bitrate as CFNumber)
+            if qualityPriority {
+                // 画质优先：设最高质量，不设码率限制（无脑输出，码率飙多少算多少）。
+                // 注意：Quality 与 AverageBitRate 同时设置会打架，所以这里二选一。
+                try? set(kVTCompressionPropertyKey_Quality, value: 1.0 as CFNumber)
+            } else {
+                // 码率优先：主编码器不传 quality；staticPad 的低 quality（量化偏置）仍可设。
+                if let quality { try? set(kVTCompressionPropertyKey_Quality, value: quality as CFNumber) }
+                try set(kVTCompressionPropertyKey_AverageBitRate, value: bitrate as CFNumber)
+            }
             try set(kVTCompressionPropertyKey_ExpectedFrameRate, value: fps as CFNumber)
             // Honour the configured interval: both the frame count and the duration, so a 3 s
             // setting really is 3 s instead of whatever fps implied.
@@ -260,9 +269,11 @@ final class EasyConnH264Encoder {
             try set(kVTCompressionPropertyKey_MaxKeyFrameIntervalDuration, value: keyframeSeconds as CFNumber)
             // When the hard limit equals the average bitrate, one keyframe per second eats the
             // budget and the frames right after it get dropped, seen as a stutter every second;
-            // 1.5x leaves room for the keyframe peak.
-            let byteLimit = max(1, bitrate * 3 / 2 / 8)
-            try set(kVTCompressionPropertyKey_DataRateLimits, value: [byteLimit, 1] as CFArray)
+            // 1.5x leaves room for the keyframe peak. 画质优先时不设（无脑输出，不受码率硬限）。
+            if !qualityPriority {
+                let byteLimit = max(1, bitrate * 3 / 2 / 8)
+                try set(kVTCompressionPropertyKey_DataRateLimits, value: [byteLimit, 1] as CFArray)
+            }
             // 低延迟：不缓存帧。部分设备不支持，失败时忽略。
             // 说明：调用方每帧都紧跟一次 complete()（CfMotoVideoSource 的 encoder.complete()
             // 内部是 CompleteFrames(.invalid)），会把待编帧立刻冲出去，所以这一项在本架构下

@@ -119,19 +119,20 @@ enum CfMotoTuning {
         set { defaults.set(clamp(newValue, 0.05, 0.5), forKey: Key.staticPadQuality) }
     }
 
-    /// 主编码器压缩质量（0.5 = 最软/最省码率，1 = 最高画质）。降一点能省码率，文字/地图略软。
-    /// 默认 1.0（与现状一致）。范围 0.5 ... 1.0。
-    static var quality: Double {
-        get { clamp(double(for: .quality, fallback: 1.0), 0.5, 1.0) }
-        set { defaults.set(clamp(newValue, 0.5, 1.0), forKey: Key.quality) }
+    /// 画质优先：开 = Quality=1.0、不设码率限制（无脑最高画质，码率飙多少算多少）；
+    /// 关 = 不传画质、按码率控制（与最早一致）。默认关。
+    static var qualityPriority: Bool {
+        get { defaults.object(forKey: Key.qualityPriority) as? Bool ?? false }
+        set { defaults.set(newValue, forKey: Key.qualityPriority) }
     }
 
-    /// 硬件解码优先：开 = VideoToolbox 硬解（省 CPU，后台被系统撤销后自动回退软解）；
-    /// 关 = 写死软解（锁屏最稳，与现状一致）。默认关。
-    static var hardwareDecode: Bool {
-        get { defaults.object(forKey: Key.hardwareDecode) as? Bool ?? false }
-        set { defaults.set(newValue, forKey: Key.hardwareDecode) }
-    }
+    // 硬件解码暂时禁用（写死软解），开关先注释掉。
+    // /// 硬件解码优先：开 = VideoToolbox 硬解（省 CPU，后台被系统撤销后自动回退软解）；
+    // /// 关 = 写死软解（锁屏最稳，与现状一致）。默认关。
+    // static var hardwareDecode: Bool {
+    //     get { defaults.object(forKey: Key.hardwareDecode) as? Bool ?? false }
+    //     set { defaults.set(newValue, forKey: Key.hardwareDecode) }
+    // }
 
     /// Minimum size saving the pad must show before it replaces the normal keyframe, in percent.
     ///
@@ -315,8 +316,8 @@ enum CfMotoTuning {
         static let staticPFrame = "cfmotoTuningStaticPFrame"
         static let staticPadMax = "cfmotoTuningStaticPadMax"
         static let staticPadQuality = "cfmotoTuningStaticPadQuality"
-        static let quality = "cfmotoTuningQuality"
-        static let hardwareDecode = "cfmotoTuningHardwareDecode"
+        static let qualityPriority = "cfmotoTuningQualityPriority"
+        // static let hardwareDecode = "cfmotoTuningHardwareDecode"
         static let bufferDepth = "cfmotoTuningBufferDepth"
         static let idrWait = "cfmotoTuningIDRWait"
         static let staticIdle = "cfmotoTuningStaticIdle"
@@ -324,11 +325,11 @@ enum CfMotoTuning {
         static let connectTimeout = "cfmotoTuningConnectTimeout"
         static let contentScale = "cfmotoTuningContentScale"
         static let all = [bitrate, frameRate, keyframe, baseline, encodeProfile, canvasWait, canvasOverride, staticPad,
-                          staticPadMinSaving, staticPadMax, staticPadQuality, quality, hardwareDecode, bufferDepth, idrWait, staticIdle, allIntra,
+                          staticPadMinSaving, staticPadMax, staticPadQuality, qualityPriority, bufferDepth, idrWait, staticIdle, allIntra,
                           connectTimeout, contentScale, staticPFrame]
     }
 
-    private enum Field { case bitrate, frameRate, keyframe, canvasWait, idrWait, staticIdle, bufferDepth, staticPadMinSaving, staticPadMax, staticPadQuality, quality, connectTimeout, contentScale }
+    private enum Field { case bitrate, frameRate, keyframe, canvasWait, idrWait, staticIdle, bufferDepth, staticPadMinSaving, staticPadMax, staticPadQuality, connectTimeout, contentScale }
 
     private static func double(for field: Field, fallback: Double) -> Double {
         switch field {
@@ -339,7 +340,6 @@ enum CfMotoTuning {
         case .staticIdle: return defaults.object(forKey: Key.staticIdle) as? Double ?? fallback
         case .staticPadMax: return defaults.object(forKey: Key.staticPadMax) as? Double ?? fallback
         case .staticPadQuality: return defaults.object(forKey: Key.staticPadQuality) as? Double ?? fallback
-        case .quality: return defaults.object(forKey: Key.quality) as? Double ?? fallback
         case .contentScale: return defaults.object(forKey: Key.contentScale) as? Double ?? fallback
         default: return fallback
         }

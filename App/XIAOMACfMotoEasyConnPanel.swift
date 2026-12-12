@@ -55,11 +55,12 @@ final class CfMotoEasyConnPanel {
     private let bitrateField = CfMotoEasyConnPanel.numberField("5.0", decimal: true)
     private let fpsField = CfMotoEasyConnPanel.numberField("20", decimal: false)
     private let keyframeField = CfMotoEasyConnPanel.numberField("1.0", decimal: true)
-    private let qualityField = CfMotoEasyConnPanel.numberField("1.0", decimal: true)
+    private let qualityPrioritySwitch = UISwitch()
     private let canvasWaitField = CfMotoEasyConnPanel.numberField("4", decimal: false)
     private let canvasField = CfMotoEasyConnPanel.plainField("1024*512")
     private let profileMenu = ChoiceMenu(items: CfMotoEncodeProfile.allCases.map(\.title))
-    private let hardwareDecodeSwitch = UISwitch()
+    // 硬件解码暂时禁用（写死软解），开关先注释掉。
+    // private let hardwareDecodeSwitch = UISwitch()
     private let staticPadSwitch = UISwitch()
     private let pFrameSwitch = UISwitch()
     private let allIntraSwitch = UISwitch()
@@ -113,7 +114,7 @@ final class CfMotoEasyConnPanel {
     private var logTimer: Timer?
 
     init() {
-        for field in [bitrateField, fpsField, keyframeField, qualityField, canvasWaitField,
+        for field in [bitrateField, fpsField, keyframeField, canvasWaitField,
                       canvasField,
                       bufferDepthField, idrWaitField, staticIdleField, staticPadSavingField,
                       staticPadMaxField, staticPadQualityField, connectTimeoutField] {
@@ -122,7 +123,7 @@ final class CfMotoEasyConnPanel {
         }
         portField.addTarget(self, action: #selector(commitPort), for: .editingDidEnd)
         portField.addTarget(self, action: #selector(commitPort), for: .editingDidEndOnExit)
-        for toggle in [hardwareDecodeSwitch, staticPadSwitch, allIntraSwitch, pFrameSwitch] {
+        for toggle in [qualityPrioritySwitch, staticPadSwitch, allIntraSwitch, pFrameSwitch] {
             toggle.addTarget(self, action: #selector(commitTuning), for: .valueChanged)
         }
         profileMenu.addAction(UIAction { [weak self] _ in self?.commitTuning() }, for: .valueChanged)
@@ -218,14 +219,14 @@ final class CfMotoEasyConnPanel {
             .field(CWL("码率（Mbps）"), bitrateField, placeholder: "5"),
             .field(CWL("帧率上限（10–40）"), fpsField, placeholder: "20"),
             .field(CWL("关键帧间隔（秒）"), keyframeField, placeholder: "1.0"),
-            .field(CWL("画质（0.5–1.0）"), qualityField, placeholder: "1.0"),
+            .control(CWL("画质优先（不管码率）"), qualityPrioritySwitch),
             .control(CWL("静止画面发 P 帧（省流量）"), pFrameSwitch),
             .control(CWL("静止画面用轻量补帧"), staticPadSwitch),
         ] + staticPadRows + [
             .field(CWL("启动等待画布（秒）"), canvasWaitField, placeholder: "4"),
             .field(CWL("固定画布（留空跟随车机）"), canvasField, placeholder: "1024*512"),
             .control(CWL("编码档位"), profileMenu),
-            .control(CWL("硬件解码优先（省 CPU）"), hardwareDecodeSwitch),
+            // .control(CWL("硬件解码优先（省 CPU）"), hardwareDecodeSwitch),
             .field(CWL("缓存深度（帧）"), bufferDepthField, placeholder: "6"),
             .field(CWL("等关键帧上限（秒）"), idrWaitField, placeholder: "2.0"),
             .control(CWL("强制全关键帧"), allIntraSwitch),
@@ -241,7 +242,7 @@ final class CfMotoEasyConnPanel {
             .note(CWL("码率：画面的清晰度。越大越清楚，也越费流量，一般 5 就够。")),
             .note(CWL("帧率：每秒显示多少张画面。20 就很流畅，调高更费流量还没什么用。")),
             .note(CWL("关键帧间隔：每隔几秒传一张完整画面当「基准」。数字越小，断线后恢复越快，但越费流量。不动它就行。")),
-            .note(CWL("画质：主编码器的压缩质量。1.0 最高清也最费流量；降到 0.75 能省码率，文字/地图会软一点。")),
+            .note(CWL("画质优先：开 = 用最高画质编码、不受码率限制（码率可能飙很高，画面最清晰）；关 = 按码率控制（默认）。")),
             .note(CWL("静止发 P 帧：画面不动时也能大幅省流量（比补帧更省、还不糊）。车机显示正常就保持打开；花屏或卡住再关掉。")),
             .note(CWL("静止补帧：备用的省流开关（上面 P 帧关掉时才生效）：画面不动时传一张稍糊的小图来省流量。")),
             .note(CWL("静止判定：画面几秒不动就算「静止」（只有开补帧时才用得上）。")),
@@ -251,7 +252,7 @@ final class CfMotoEasyConnPanel {
             .note(CWL("等待画布：开机时最多等车机几秒来报屏幕尺寸。只有开机画面老糊才调大，一般不用动。")),
             .note(CWL("固定画布：填「宽*高」（比如 1024*512），星号用键盘输入；留空 = 自动跟车机走。只有画面比例不对或糊了，才填车机的真实分辨率。改完需停止再启动 CarPlay 生效。")),
             .note(CWL("编码档位：Baseline 兼容最稳（老车机用）；Main 均衡；High 最省流量（春风车机实测支持）。正常选 High，花屏再退回 Baseline。")),
-            .note(CWL("硬件解码优先：开 = 用系统硬解省电省 CPU，但锁屏/后台可能被系统收回后自动切回软解；关 = 全程软解最稳（默认）。")),
+            // .note(CWL("硬件解码优先：开 = 用系统硬解省电省 CPU，但锁屏/后台可能被系统收回后自动切回软解；关 = 全程软解最稳（默认）。")),
             .note(CWL("缓存深度：画面缓存几帧。默认 6 是均衡值，不用动。")),
             .note(CWL("等关键帧上限：画面卡住后最多用旧画面撑几秒才刷新。默认 2 秒就行。")),
             .note(CWL("全关键帧：每一帧都是完整画面，不怕丢帧、不怕花屏，但流量翻倍。开启后「静止发 P 帧」「静止补帧」都不再生效。链路正常就不用开。")),
@@ -549,9 +550,9 @@ final class CfMotoEasyConnPanel {
         var bitrateMbps: Double
         var frameRate: Int
         var keyframeSeconds: Double
-        var quality: Double
+        var qualityPriority: Bool
         var encodeProfile: CfMotoEncodeProfile
-        var hardwareDecode: Bool
+        // var hardwareDecode: Bool
         var staticPadEnabled: Bool
         var staticPFrame: Bool
         var bufferDepth: Int
@@ -568,9 +569,9 @@ final class CfMotoEasyConnPanel {
             bitrateMbps: CfMotoTuning.bitrateMbps,
             frameRate: CfMotoTuning.frameRate,
             keyframeSeconds: CfMotoTuning.keyframeSeconds,
-            quality: CfMotoTuning.quality,
+            qualityPriority: CfMotoTuning.qualityPriority,
             encodeProfile: CfMotoTuning.encodeProfile,
-            hardwareDecode: CfMotoTuning.hardwareDecode,
+            // hardwareDecode: CfMotoTuning.hardwareDecode,
             staticPadEnabled: CfMotoTuning.staticPadEnabled,
             staticPFrame: CfMotoTuning.staticPFrame,
             bufferDepth: CfMotoTuning.bufferDepth,
@@ -589,7 +590,7 @@ final class CfMotoEasyConnPanel {
         if let value = number(bitrateField) { CfMotoTuning.bitrateMbps = value }
         if let value = Int((fpsField.text ?? "").trimmingCharacters(in: .whitespaces)) { CfMotoTuning.frameRate = value }
         if let value = number(keyframeField) { CfMotoTuning.keyframeSeconds = value }
-        if let value = number(qualityField) { CfMotoTuning.quality = value }
+        CfMotoTuning.qualityPriority = qualityPrioritySwitch.isOn
         // 下面三个字段只保存、下次启动才生效，不触发编码器重建。
         if let value = number(canvasWaitField) { CfMotoTuning.canvasWaitSeconds = value }
         let rawCanvas = (canvasField.text ?? "").trimmingCharacters(in: .whitespaces)
@@ -606,7 +607,7 @@ final class CfMotoEasyConnPanel {
         if CfMotoEncodeProfile.allCases.indices.contains(profileMenu.selectedSegmentIndex) {
             CfMotoTuning.encodeProfile = CfMotoEncodeProfile.allCases[profileMenu.selectedSegmentIndex]
         }
-        CfMotoTuning.hardwareDecode = hardwareDecodeSwitch.isOn
+        // CfMotoTuning.hardwareDecode = hardwareDecodeSwitch.isOn
         CfMotoTuning.staticPadEnabled = staticPadSwitch.isOn
         CfMotoTuning.staticPFrame = pFrameSwitch.isOn
         if let value = Int((bufferDepthField.text ?? "").trimmingCharacters(in: .whitespaces)) { CfMotoTuning.bufferDepth = value }
@@ -642,7 +643,7 @@ final class CfMotoEasyConnPanel {
         bitrateField.text = trimmed(CfMotoTuning.bitrateMbps, digits: 1)
         fpsField.text = "\(CfMotoTuning.frameRate)"
         keyframeField.text = trimmed(CfMotoTuning.keyframeSeconds, digits: 1)
-        qualityField.text = trimmed(CfMotoTuning.quality, digits: 2)
+        qualityPrioritySwitch.isOn = CfMotoTuning.qualityPriority
         canvasWaitField.text = trimmed(CfMotoTuning.canvasWaitSeconds, digits: 0)
         if let size = CfMotoTuning.canvasOverrideSize {
             canvasField.text = "\(size.width)*\(size.height)"
@@ -650,7 +651,7 @@ final class CfMotoEasyConnPanel {
             canvasField.text = ""
         }
         profileMenu.selectedSegmentIndex = CfMotoEncodeProfile.allCases.firstIndex(of: CfMotoTuning.encodeProfile) ?? 0
-        hardwareDecodeSwitch.isOn = CfMotoTuning.hardwareDecode
+        // hardwareDecodeSwitch.isOn = CfMotoTuning.hardwareDecode
         staticPadSwitch.isOn = CfMotoTuning.staticPadEnabled
         pFrameSwitch.isOn = CfMotoTuning.staticPFrame
         bufferDepthField.text = "\(CfMotoTuning.bufferDepth)"

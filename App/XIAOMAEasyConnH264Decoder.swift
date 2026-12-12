@@ -168,10 +168,11 @@ final class EasyConnH264Decoder {
             decompressionOutputCallback: easyConnDecompressionCallback,
             decompressionOutputRefCon: Unmanaged.passUnretained(callbackBox).toOpaque()
         )
-        // 硬解优先：不传 specification（系统默认硬解，后台可能被撤销后由调用方回退软解）。
-        // 软解：显式禁用硬件加速（iOS 17+ 公开开关），锁屏/后台最稳。
+        // 暂时禁用硬解（恢复原来的写死软解）：锁屏/后台最稳，硬解被系统撤销会卡死。
+        // 要重新启用硬解时，把下面这行改成：
+        //   if #available(iOS 17.0, macOS 10.9, *), !hardwareDecode {
         var specification: CFDictionary?
-        if #available(iOS 17.0, macOS 10.9, *), !hardwareDecode {
+        if #available(iOS 17.0, macOS 10.9, *) {
             specification = [kVTVideoDecoderSpecification_EnableHardwareAcceleratedVideoDecoder: false] as CFDictionary
         }
         var created: VTDecompressionSession?
