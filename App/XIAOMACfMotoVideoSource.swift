@@ -120,6 +120,8 @@ final class CfMotoVideoSource: XIAOMAVideoFrameSource, @unchecked Sendable {
     /// When the decoder started waiting for a keyframe. A long wait means the link died while the
     /// app was in the background, and repeating the last picture would freeze the dash for good.
     private var decoderWaitingSince = Date.distantPast
+    /// 等关键帧期间周期性打日志的时间点，避免每帧都刷屏。
+    private var lastWaitLogAt = Date.distantPast
     /// How long a pull may keep being answered from the cached picture before CarPlay is asked for
     /// a keyframe. Configured by CfMotoTuning.idrWaitSeconds.
     private var idrGiveUpAfter: TimeInterval = 2.0
@@ -573,10 +575,10 @@ final class CfMotoVideoSource: XIAOMAVideoFrameSource, @unchecked Sendable {
     /// Asks CarPlay for a keyframe whenever the decoder needs one, at most once a second.
     /// 对标春风 6.2：直发不拦。静止掉帧（CarPlay 20 秒才吐 1 帧）不代表通道断了，
     /// 拦掉请求反而让解码器永远等不到关键帧、画面卡死。保留 1 秒限流即可。
-    private func requestKeyframeIfUseful() {
+    private func requestKeyframeIfUseful(force: Bool = false) {
         let now = Date()
         lock.lock()
-        let tooSoon = now.timeIntervalSince(lastKeyframeRequestAt) < 1
+        let tooSoon = !force && now.timeIntervalSince(lastKeyframeRequestAt) < 1
         let send = !tooSoon
         if send { lastKeyframeRequestAt = now }
         let gap = now.timeIntervalSince(lastInboundAt)
@@ -586,7 +588,7 @@ final class CfMotoVideoSource: XIAOMAVideoFrameSource, @unchecked Sendable {
         if logSuppress { lastSuppressionLogAt = now }
         lock.unlock()
         if send {
-            log?("🅲 引擎发起关键帧请求：距上次收帧 \(String(format: "%.1f", gap)) 秒")
+            log?("🅲 引擎发起关键帧请求\(force ? "（强制）" : "")：距上次收帧 \(String(format: "%.1f", gap)) 秒")
         } else if logSuppress {
             log?("🅲 关键帧请求被抑制：距上次请求 \(String(format: "%.1f", sinceRequest)) 秒（tooSoon）")
         }
@@ -606,18 +608,23 @@ final class CfMotoVideoSource: XIAOMAVideoFrameSource, @unchecked Sendable {
         isBackgrounded = value
         let retired = value ? encoder : nil
         let retiredPad = value ? padEncoder : nil
+        // 进后台也主动释放解码器：软解 VT 会话在后台同样会被系统作废（-12903），
+        // 主动释放比被动挨打可控，回前台 resynchronize 再重建、立即请求 IDR。
+        let retiredDecoder = value ? decoder : nil
         if value {
             encoder = nil; waitingForIDR = true
             padEncoder = nil; padCanvasKey = ""; padKeyframeAU = nil; padGeneration = -1
+            decoder = nil; decodeBox = DecodeBox(); decoderNeedsKeyframe = true; decoderWaitingSince = Date()
         }
         lock.unlock()
         guard changed else { return }
         retired?.invalidate()
         retiredPad?.invalidate()
+        retiredDecoder?.invalidate()
         if value {
-            log?("App 进入后台：已释放编码器，下次需要时自动重建")
+            log?("App 进入后台：已释放编码器 + 解码器，下次需要时自动重建")
         } else {
-            log?("🅱 App 回到前台：编码器将按需重建")
+            log?("🅱 App 回到前台：编码器/解码器将按需重建")
         }
     }
 
@@ -641,8 +648,8 @@ final class CfMotoVideoSource: XIAOMAVideoFrameSource, @unchecked Sendable {
         // Outside the lock: invalidate waits for the decoder to drain, and the frame callbacks it
         // waits on take this lock.
         retired?.invalidate()
-        log?("🅲 resynchronize：解码器已重建，准备请求关键帧")
-        requestKeyframeIfUseful()
+        log?("🅲 resynchronize：解码器已释放，准备立即请求关键帧")
+        requestKeyframeIfUseful(force: true)
     }
 
     /// Serves one pull, paced to the configured frame rate.
@@ -1023,23 +1030,29 @@ final class CfMotoVideoSource: XIAOMAVideoFrameSource, @unchecked Sendable {
                     requestKeyframeIfUseful()
                     return nil
                 }
-                // Normally a rebuild waits for a keyframe. But if none arrives for this long, build
-                // anyway and feed what we have: one garbled frame that the next frame repairs beats
-                // a dash frozen until the rider restarts the app.
-                let forceWithoutKeyframe = !keyframe && waitedLong > 3.0
-                guard keyframe || forceWithoutKeyframe else {
+                // 对齐春风 6.2 寸：解码器重建严格等关键帧（IDR）。P 帧无法独立解码，
+                // 用非关键帧强行重建只会花屏，所以等不到 IDR 就丢帧 + 积极请求关键帧。
+                guard keyframe else {
                     lock.lock(); dropWaitingIDR += 1; lock.unlock()
-                    requestKeyframeIfUseful()
+                    if waitedLong > 3 {
+                        requestKeyframeIfUseful(force: true)
+                        let now = Date()
+                        lock.lock(); let lastLog = lastWaitLogAt; lock.unlock()
+                        if now.timeIntervalSince(lastLog) >= 10 {
+                            lock.lock(); lastWaitLogAt = now; lock.unlock()
+                            log?("🅳 解码器等关键帧已 \(Int(waitedLong))s（本帧非关键帧，丢弃并请求 IDR）")
+                        }
+                    } else {
+                        requestKeyframeIfUseful()
+                    }
                     return nil
                 }
                 guard lock.withLock({ ProcessInfo.processInfo.systemUptime - lastCodecFailure >= 0.5 }) else {
                     lock.lock(); dropCooldown += 1; lock.unlock()
-                    requestKeyframeIfUseful()
+                    requestKeyframeIfUseful(force: true)
                     return nil
                 }
-                if forceWithoutKeyframe {
-                    diagnose("等关键帧 \(Int(waitedLong))s，用非关键帧强行重建解码器")
-                }
+                log?("🅳 解码器拿到关键帧，重建（已等 \(String(format: "%.1f", waitedLong)) 秒）")
                 // Build outside the lock: a throwing initialiser must not leave it held.
                 let freshBox = DecodeBox()
                 let rebuilt = try EasyConnH264Decoder(configuration: parameters.decoderConfigurationRecord(),
@@ -1098,14 +1111,16 @@ final class CfMotoVideoSource: XIAOMAVideoFrameSource, @unchecked Sendable {
             let broken = decoder
             decoder = nil
             waitingForIDR = true
+            decoderNeedsKeyframe = true
+            decoderWaitingSince = Date()
             lock.unlock()
             broken?.invalidate()
             lock.lock()
             lastCodecFailure = ProcessInfo.processInfo.systemUptime
             decodeErrors += 1
             lock.unlock()
-            diagnose("decode failed: \(error.localizedDescription)")
-            requestKeyframeIfUseful()
+            log?("🅳 解码失败：\(error.localizedDescription)——立即请求关键帧重建")
+            requestKeyframeIfUseful(force: true)
             return nil
         }
     }

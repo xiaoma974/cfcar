@@ -44,9 +44,9 @@ jobs:
       - name: Stamp build version
         run: |
           set -euo pipefail
-          # 固定版本号 1.0.92：不再用 run_number 动态递增，方便对照具体版本。
-          SHORT="1.0.92"
-          BUILD=92
+          # 固定版本号 1.0.93：不再用 run_number 动态递增，方便对照具体版本。
+          SHORT="1.0.93"
+          BUILD=93
           echo "APP_VERSION=$SHORT" >> "$GITHUB_ENV"
           /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $SHORT" App/Info.plist
           /usr/libexec/PlistBuddy -c "Set :CFBundleVersion $BUILD" App/Info.plist
