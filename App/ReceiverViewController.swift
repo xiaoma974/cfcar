@@ -947,12 +947,14 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
         homeCredit.textAlignment = .center
         homeCredit.numberOfLines = 0
         homeCredit.adjustsFontForContentSizeCategory = true
-        let heroStack = UIStackView(arrangedSubviews: [titleStack, homeCredit, explanation, statusRow, startupHint, connectionHelp, receiverPicker, networkSummary])
+        let heroStack = UIStackView(arrangedSubviews: [titleStack, explanation, statusRow, startupHint, connectionHelp, receiverPicker, networkSummary])
         heroStack.axis = .vertical; heroStack.spacing = 14
         heroStack.isLayoutMarginsRelativeArrangement = true
         heroStack.directionalLayoutMargins = NSDirectionalEdgeInsets(top: 22, leading: 20, bottom: 22, trailing: 20)
         heroStack.backgroundColor = .secondarySystemGroupedBackground
         heroStack.layer.cornerRadius = 24; heroStack.layer.cornerCurve = .continuous
+        // 小马署名：不改官方 arrangedSubviews 数组，用插入方式追加在标题下方。
+        heroStack.insertArrangedSubview(homeCredit, at: 1)
         let stack = UIStackView(arrangedSubviews: [heroStack])
         configureSettingsControls()
         if #available(iOS 17.0, *) {
