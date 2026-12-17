@@ -1,0 +1,73 @@
+package com.example.carwithin
+
+import com.example.carwithin.InstrumentModel.*
+
+internal val ProjectionState.canChangeModel get() = !carLifeRunning && !outputRunning
+
+internal val InstrumentModel.p2pOnly get() = supportsVehicleBle || this == TAILING
+internal val InstrumentModel.supportsPeer get() = isInstrument && !usesEasyConnBle && this != ZONGSHEN_RC401
+internal val InstrumentModel.hasInstrumentQr get() = name.startsWith("CFMOTO_") ||
+    this == ZONGSHEN_RT150E || this == ZXMOTO_820R || this == KOVE_800X_HARD
+
+internal val InstrumentModel.connectionMethod: String get() = when {
+    !isInstrument -> "局域网浏览器"
+    p2pOnly -> "P2P 直连"
+    usesEasyConnBle -> "蓝牙配网 · 手机建组"
+    usesThinkerRide -> "仪表蓝牙 + Wi-Fi"
+    this == ZONGSHEN_RC401 -> "仪表加入手机热点"
+    preferGateway -> "仪表热点优先 · 可尝试 P2P"
+    this == VOGE_SR250GT || this == QJ_XIAO_600_2024 || profile?.isZeeho() == true -> "P2P 优先 · 可尝试仪表热点"
+    else -> "P2P 或仪表热点"
+}
+
+internal val InstrumentModel.setup: String get() = when {
+    !isInstrument -> "让浏览器设备与手机在同一局域网。启动后，在接收设备的浏览器输入首页显示的完整地址和端口。"
+    supportsVehicleBle -> "车辆停稳并上电，打开仪表导航互联。保持手机 Wi-Fi 开关开启，无需加入普通热点。点「扫描 P2P 仪表」，核对名称和地址后选择自己的九号。"
+    this == TAILING -> "开启台铃仪表投屏，退出其他投屏应用。保持手机 Wi-Fi 开关开启，扫描并选择台铃 P2P 设备，无需加入普通热点。"
+    this == ZONGSHEN_RC401 -> "先用原厂应用激活仪表并退出投屏。开启手机个人热点，让仪表加入，再从手机热点设备列表查出仪表的 IPv4 地址。"
+    usesEasyConnBle -> "关闭个人热点，打开 Wi-Fi 和蓝牙。在仪表「连接设置 → WIFI连接」页停留，扫描并选择仪表蓝牙，由手机建立 P2P 组。"
+    usesThinkerRide -> "先选择仪表蓝牙，再连接仪表网络。启动后按仪表提示确认配对，长按仪表向上键（UP）开启投屏。"
+    this == ZONGSHEN_RT150E -> "打开仪表二维码互联页，等待约 10 秒，退出赛科龙 App。使用热点时核对名称以 ZS_ 开头。"
+    this == ZONGSHEN_RT250 -> "在车机打开手机互联，结束原厂投屏。先检查已有 P2P 连接，也可以使用仪表热点。"
+    this == VOGE_SR250GT -> "打开仪表手机互联，优先扫描 P2P，核对名称中的 VOGE- 和末尾四位。"
+    this == VOGE_DS625X_2026 -> "退出咕咕行投屏，打开仪表手机互联页。使用仪表热点时请核对网关。"
+    this == QJ_XIAO_600_2024 -> "打开仪表手机互联，优先扫描 P2P，核对 qj-5G- 开头的设备和地址。"
+    this == QJ_SAISA_550_ES -> "在钱江仪表打开互联，核对 qj_moto 设备名和地址。连接后还会核对仪表上报的名称和投屏能力。"
+    profile?.isZeeho() == true -> "先检查已有 P2P 连接，核对仪表名称。若没有画面，尝试用原厂应用开启导航投屏，再返回这里检查连接。"
+    name.startsWith("CFMOTO_") -> "退出春风 App 的投屏，用车把按键打开仪表互联或 MotoPlay 页面并停留。若有配网码，可从图片读取热点信息。"
+    name.startsWith("HONDA_") || this == WUYANG_NWT150_PRO_2025 -> "结束本田原厂应用投屏，打开仪表手机互联页，核对仪表显示的设备名和手机上的连接。"
+    name.startsWith("BENELLI_552X") -> "按年款选择档位，打开仪表手机互联页。24 款标准档无画面时，停止后再试 24 款测试 2。"
+    is500rr -> "选择对应年款，结束原厂应用投屏。优先加入仪表热点并核对实际网关，两个年款的默认地址不同。"
+    name.startsWith("KOVE_") -> "退出凯越 App 的投屏，打开仪表互联页。确认年款与仪表版本，再选择仪表网络。"
+    isShouqu -> "打开首驱仪表互联，核对设备名称。5 寸有两种编码，连接后黑屏可停播再试另一档。"
+    else -> "在仪表或原厂应用中启用手机互联，结束已有投屏。保留已建立的网络，返回这里检查连接。"
+}
+
+internal val InstrumentModel.pairingTip: String get() =
+    (if (this == NINEBOT_FIVE) "保持 CarLife 运行，到九号出行开启投屏导航，再切回这里。"
+     else "保持 CarLife 运行，到九号出行开启投屏导航，让九号出行留在后台。") +
+    "仍无画面可停止投屏，进入「车辆配对」用蓝牙唤醒仪表。"
+
+internal const val PAIRING_STEPS = "停车上电，退出九号出行并开启蓝牙。扫描后核对车辆，点配对，等页面提示再短按一次车上的 P 键。配对后选中车辆，关联这辆车的 P2P 仪表。若切回九号出行后认证失败，请重新配对。"
+
+internal val InstrumentModel.usage: String get() = buildString {
+    append("1　先在停车时操作\n安装并打开一次百度 CarLife+ 或兼容的系统车联组件，完成授权。在首页「当前输出」选择浏览器或仪表，核对尺寸、年款和版本。")
+    append("\n\n2　$title · $connectionMethod\n$setup")
+    if (supportsPeer) append("\n进入连接设置检查已有连接。扫描不到时，请检查附近设备权限、Wi-Fi 和系统定位开关。仅在核对设备地址后使用「显示全部 P2P 设备」。")
+    if (supportsAp) append("\n若车机提供热点，可先在系统加入仪表 Wi-Fi，再返回确认热点和网关。不要选择家庭或办公网络。不同固件可用方式可能不同。")
+    if (isInstrument) append("\n\n3　检查仪表\n连接后可先点「动态测试图」。仪表上图案持续变化，说明视频链路可用。点「停止测试」，回首页启动本机 CarLife。")
+    append("\n\n启动与切换\n启动后按车联组件提示操作，再回到 CarWithin。")
+    if (isInstrument) append("手机预览只表示已收到画面，仪表还需连接。若只有测试图能显示，请检查车联组件和授权。")
+    append("切换输出前停止 CarLife 或动态测试。切换车型不会删除已保存的配对。")
+    if (supportsVehicleBle) append("\n\n九号没有画面\n$pairingTip\n$PAIRING_STEPS")
+}
+
+internal const val REPLY_WINDOW_MS = 6000L
+internal const val NO_REPLY = "P2P 已连接，暂未收到仪表回应"
+
+internal fun ProjectionState.dashboardReply(now: Long): String? = when {
+    !model.supportsVehicleBle || !outputRunning -> null
+    lastReplyMs > 0 && now - lastReplyMs < REPLY_WINDOW_MS -> "P2P 已连接 · 仪表已回应，请确认画面"
+    now - maxOf(outputStartedMs, lastReplyMs) >= REPLY_WINDOW_MS -> NO_REPLY
+    else -> "P2P 已连接 · 等待仪表回应"
+}
