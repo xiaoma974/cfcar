@@ -447,8 +447,10 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
         // 春风 EasyConn（小马）：与上游 5/6.2 寸完全不同的视频源，追加在最后避免改变已有 rawValue。
         case cfmotoEasyConn = 203
         // Display order is independent of the persisted raw values above.
-        static let menuOrder: [Self] = [.browser, .cfmotoEasyConn, .carLife, .carLinkDirect, .airPlay, .ninebot43, .ninebot, .ninebotSeven, .tailing, .tailingSeven, .zeeho, .zeehoAE5i, .zeehoSEPlus, .zeehoAE2, .zeehoAE4i, .zeehoAE6, .zeehoAE3, .cfmoto5, .cfmoto62, .cfmoto700MT, .cfmoto800MT, .cfmoto800MTX, .cfmoto450MT, .cfmoto450NK, .cfmoto675NK, .cfmoto800NKAdvanced, .cfmoto675SRR, .shouqu, .shouqu5, .shouqu5JPEG, .shouqu62, .ns150la, .sundiroNS125LA, .ns150gx25, .wuyangNWG150, .nwt150Pro2025, .wuyangNWF150, .storr500, .zongshenRT150E, .ufr150vvl, .zxmoto820r, .zxmoto25, .zxmoto26, .benelli552X2024, .benelli552X2024Test2, .benelli552X2025, .benelli552X2026, .benelliTRK, .vogeDS625X, .vogeDS800X, .zontes150D, .zontes368E, .zontes368G, .zontes703RR, .qjSRT550, .kove625X, .moriniXCape1200, .kove450Rally, .kove800X, .kove650, .qjSaisai450, .qjSaisai600RS, .cfmoto500SR, .vogeSR150C, .voge250RR, .kove800XEasyConn, .kove800XTravel24, .kove450R, .kove450RR, .kove450RRHighPerf, .kove450RRManIsland2, .kove800XHard]
-        var menuIndex: Int { Self.menuOrder.firstIndex(of: self)! }
+        // 小马修改版：只保留 5 项（浏览器 / 春风 EasyConn / CarLife / CarLink / AirPlay），其余车型菜单屏蔽。
+        static let menuOrder: [Self] = [.browser, .cfmotoEasyConn, .carLife, .carLinkDirect, .airPlay]
+        // 被屏蔽（不在 menuOrder 里）的车型返回 0（browser），避免 firstIndex 强制解包崩溃。
+        var menuIndex: Int { Self.menuOrder.firstIndex(of: self) ?? 0 }
         var isZXMoto: Bool { self == .zxmoto25 || self == .zxmoto26 }
         var zxmotoPresetAddress: String? {
             switch self {
@@ -1397,7 +1399,8 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
             }
             self.reloadVisibleSettings()
         }
-        if BsdRadarBLE.isEnabled { bsdRadar.start() }
+        // BSD 盲区雷达暂不在菜单展示，后台也不启动（需要时再放开）。
+        // if BsdRadarBLE.isEnabled { bsdRadar.start() }
         startLiveInfoTimer()
         // 车把按键日志视图（只读，可复制）。
         handlebarLogView.isEditable = false
@@ -1454,7 +1457,8 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
             self.remoteKeypadDevices = devices
             self.reloadVisibleSettings()
         }
-        if RemoteKeypadBLE.isEnabled { remoteKeypad.start() }
+        // 蓝牙遥控暂不在菜单展示，后台也不启动（需要时再放开）。
+        // if RemoteKeypadBLE.isEnabled { remoteKeypad.start() }
         // 车把按键：日志先回主线程，再把识别出的控制交给 receiver。
         handlebarProbe.onLog = { [weak self] line in
             guard let self else { return }
@@ -4085,24 +4089,25 @@ extension ReceiverViewController {
     /// Initial values and change handlers for every setting control. The controls live on the
     /// settings pages; the rest of this controller reads them directly.
     fileprivate func configureSettingsControls() {
-        let brands: [(String, [HeadUnitOutput])] = [
-            (CWL("九号"), [.ninebot43, .ninebot, .ninebotSeven]),
-            (CWL("台铃"), [.tailing, .tailingSeven]),
-            (CWL("极核"), [.zeeho, .zeehoAE5i, .zeehoSEPlus, .zeehoAE2, .zeehoAE4i, .zeehoAE6, .zeehoAE3]),
-            (CWL("春风"), [.cfmoto5, .cfmoto62, .cfmoto700MT, .cfmoto800MT, .cfmoto800MTX, .cfmoto450MT, .cfmoto450NK, .cfmoto675NK, .cfmoto800NKAdvanced, .cfmoto675SRR, .cfmoto500SR]),
-            (CWL("首驱"), [.shouqu, .shouqu5, .shouqu5JPEG, .shouqu62]),
-            (CWL("本田"), [.ns150la, .sundiroNS125LA, .ns150gx25, .wuyangNWG150, .nwt150Pro2025, .wuyangNWF150]),
-            (CWL("高金"), [.storr500]),
-            (CWL("赛科龙"), [.zongshenRT150E]),
-            (CWL("豪爵"), [.ufr150vvl]),
-            (CWL("张雪"), [.zxmoto820r, .zxmoto25, .zxmoto26]),
-            (CWL("贝纳利"), [.benelli552X2024, .benelli552X2024Test2, .benelli552X2025, .benelli552X2026, .benelliTRK]), (CWL("无极"), [.vogeDS625X, .vogeDS800X, .vogeSR150C, .voge250RR]),
-            (CWL("升仕"), [.zontes150D, .zontes368E, .zontes368G, .zontes703RR]),
-            (CWL("钱江"), [.qjSRT550, .qjSaisai450, .qjSaisai600RS]),
-            (CWL("凯越"), [.kove625X, .kove650, .kove450Rally, .kove450R, .kove450RR, .kove450RRManIsland2, .kove450RRHighPerf, .kove800X, .kove800XEasyConn, .kove800XTravel24, .kove800XHard]),
-            (CWL("摩托莫里尼"), [.moriniXCape1200])
-        ]
-        headUnitOutput.groups = brands.map { ChoiceMenu.Group(title: $0.0, indices: $0.1.map(\.menuIndex)) }
+        // 小马修改版：菜单只保留 5 项（浏览器/EasyConn/CarLife/CarLink/AirPlay），品牌分组一并屏蔽。
+        // let brands: [(String, [HeadUnitOutput])] = [
+        //     (CWL("九号"), [.ninebot43, .ninebot, .ninebotSeven]),
+        //     (CWL("台铃"), [.tailing, .tailingSeven]),
+        //     (CWL("极核"), [.zeeho, .zeehoAE5i, .zeehoSEPlus, .zeehoAE2, .zeehoAE4i, .zeehoAE6, .zeehoAE3]),
+        //     (CWL("春风"), [.cfmoto5, .cfmoto62, .cfmoto700MT, .cfmoto800MT, .cfmoto800MTX, .cfmoto450MT, .cfmoto450NK, .cfmoto675NK, .cfmoto800NKAdvanced, .cfmoto675SRR, .cfmoto500SR]),
+        //     (CWL("首驱"), [.shouqu, .shouqu5, .shouqu5JPEG, .shouqu62]),
+        //     (CWL("本田"), [.ns150la, .sundiroNS125LA, .ns150gx25, .wuyangNWG150, .nwt150Pro2025, .wuyangNWF150]),
+        //     (CWL("高金"), [.storr500]),
+        //     (CWL("赛科龙"), [.zongshenRT150E]),
+        //     (CWL("豪爵"), [.ufr150vvl]),
+        //     (CWL("张雪"), [.zxmoto820r, .zxmoto25, .zxmoto26]),
+        //     (CWL("贝纳利"), [.benelli552X2024, .benelli552X2024Test2, .benelli552X2025, .benelli552X2026, .benelliTRK]), (CWL("无极"), [.vogeDS625X, .vogeDS800X, .vogeSR150C, .voge250RR]),
+        //     (CWL("升仕"), [.zontes150D, .zontes368E, .zontes368G, .zontes703RR]),
+        //     (CWL("钱江"), [.qjSRT550, .qjSaisai450, .qjSaisai600RS]),
+        //     (CWL("凯越"), [.kove625X, .kove650, .kove450Rally, .kove450R, .kove450RR, .kove450RRManIsland2, .kove450RRHighPerf, .kove800X, .kove800XEasyConn, .kove800XTravel24, .kove800XHard]),
+        //     (CWL("摩托莫里尼"), [.moriniXCape1200])
+        // ]
+        // headUnitOutput.groups = brands.map { ChoiceMenu.Group(title: $0.0, indices: $0.1.map(\.menuIndex)) }
 
         let automaticStartEnabled = UserDefaults.standard.bool(forKey: "experimentalInstrumentAutoStart")
         for control in [instrumentAutoStartSwitch, connectionAutoStartSwitch] {
@@ -5796,14 +5801,15 @@ extension ReceiverViewController {
                   detail: { [weak self] in self?.handlebarProbe.isRunning == true ? CWL("已开启") : CWL("已关闭") }) { [weak self] in
                 self?.easyConnHandlebarPage() ?? UIViewController()
             }
-            easyConnPanel.remoteKeypadRow = .page(CWL("蓝牙遥控"), icon: ("gamecontroller", .systemIndigo),
-                  detail: { [weak self] in self?.remoteKeypadStatusDetail() }) { [weak self] in
-                self?.remoteKeypadPage() ?? UIViewController()
-            }
-            easyConnPanel.bsdRow = .page(CWL("BSD 盲区雷达"), icon: ("dot.radiowaves.left.and.right", .systemGreen),
-                  detail: { [weak self] in self?.bsdRadarStatusDetail() }) { [weak self] in
-                self?.bsdRadarPage() ?? UIViewController()
-            }
+            // 蓝牙遥控 / BSD 盲区雷达暂不在菜单展示（保留底层能力，需要时再放开）。
+            // easyConnPanel.remoteKeypadRow = .page(CWL("蓝牙遥控"), icon: ("gamecontroller", .systemIndigo),
+            //       detail: { [weak self] in self?.remoteKeypadStatusDetail() }) { [weak self] in
+            //     self?.remoteKeypadPage() ?? UIViewController()
+            // }
+            // easyConnPanel.bsdRow = .page(CWL("BSD 盲区雷达"), icon: ("dot.radiowaves.left.and.right", .systemGreen),
+            //       detail: { [weak self] in self?.bsdRadarStatusDetail() }) { [weak self] in
+            //     self?.bsdRadarPage() ?? UIViewController()
+            // }
             return easyConnPanel.sections()
         case .ninebot, .ninebotSeven, .ninebot43:
             let fiveInch = outputMode == .ninebot

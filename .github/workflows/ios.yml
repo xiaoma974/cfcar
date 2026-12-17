@@ -44,9 +44,9 @@ jobs:
       - name: Stamp build version
         run: |
           set -euo pipefail
-          # 固定版本号 1.2.0（小马修改版）：基于官方 1.2.0 + 春风 EasyConn 移植。
-          SHORT="1.2.0"
-          BUILD=120
+          # 固定版本号 1.0.90（小马修改版，覆盖安装旧的 1.0.90 系列）。
+          SHORT="1.0.90"
+          BUILD=90
           echo "APP_VERSION=$SHORT" >> "$GITHUB_ENV"
           /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $SHORT" App/Info.plist
           /usr/libexec/PlistBuddy -c "Set :CFBundleVersion $BUILD" App/Info.plist
