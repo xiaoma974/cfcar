@@ -151,7 +151,6 @@ final class CfMotoEasyConnPanel {
                 self?.runScan()
             },
             .view(ipHintLabel()),
-            .view(contactHintLabel()),
             .action(CWL("端口测试（探测车机）"), icon: ("antenna.radiowaves.left.and.right", .systemGreen),
                     detail: { [weak self] in self?.probeText }) { [weak self] in
                 self?.runProbe()
@@ -164,8 +163,6 @@ final class CfMotoEasyConnPanel {
         let optionalRows: [SettingsRow] = (handlebarRow.map { [$0] } ?? [])
             + (remoteKeypadRow.map { [$0] } ?? [])
             + (bsdRow.map { [$0] } ?? [])
-
-        let logInfoRow: [SettingsRow] = [.view(infoBox)]
 
         let logRows: [SettingsRow] = [
             .view(logView),
@@ -196,9 +193,14 @@ final class CfMotoEasyConnPanel {
             .externalLink(CWL("使用教程"), icon: ("book.fill", .systemBlue), detail: CWL("抖音视频")) {
                 UIApplication.shared.open(Self.tutorialURL)
             },
+            .externalLink(CWL("获取更新"), icon: ("arrow.down.circle.fill", .systemGreen)) {
+                if let url = URL(string: "https://pan.quark.cn/s/51c84e965c2d?pwd=6Aq9") {
+                    UIApplication.shared.open(url)
+                }
+            },
         ]
 
-        let connectionRows: [SettingsRow] = linkRows + optionalRows + logInfoRow + creditRows + logRows
+        let connectionRows: [SettingsRow] = linkRows + optionalRows + creditRows + logRows
 
         return [
             SettingsSection("春风 EasyConn（MotoPlay）", connectionRows),
@@ -471,15 +473,6 @@ final class CfMotoEasyConnPanel {
         label.text = CWL("下方赞助跟关注的是修改者150SCF小马   原作者抖音@小米周")
         label.font = .preferredFont(forTextStyle: .body)
         label.textColor = .systemBlue
-        label.numberOfLines = 0
-        return label
-    }
-
-    private func contactHintLabel() -> UILabel {
-        let label = UILabel()
-        label.text = CWL("西安的车友使用有问题，可以私聊我，方便我来排查问题")
-        label.font = .preferredFont(forTextStyle: .title2)
-        label.textColor = .systemPink
         label.numberOfLines = 0
         return label
     }
