@@ -2979,8 +2979,11 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
                             self.log("车机没报分辨率，按 \(live.width)×\(live.height) 启动 CarPlay")
                         }
                         self.carPlaySessionStarted = true
-                        preparedSource = live2
-                        if let ready = gate.listenerReady(port) { startSource(ready) }
+                        // EasyConn 不经过 CarLink 的 gate（carLinkVehiclePort=nil，无需认证）。
+                        // 直接启动 CarPlay 源，与 1.2 行为一致；1.3 的 gate/preparedSource 间接层
+                        // 在 EasyConn 分支会导致重启后 sameDevice 不启动（闭包捕获 box 时序问题）。
+                        self.controlBrowser.start()
+                        self.sameDevice.start(configuration: live2, identity: identity)
                     }
                     self.pendingCarPlayStart = fire
                     if self.receiver.easyConnOutput.negotiatedCanvas != nil {
