@@ -84,7 +84,8 @@ jobs:
           fi
           # Always regenerate: Sources/OpenCfMotoCore and the extra App/ files only enter the app
           # target through this script, so skipping it silently drops them from the build.
-          python3 Tools/generate_project.py
+          # 固定 Bundle ID，与 1.0.90 系列一致，覆盖安装而非新图标。
+          TDS_BUNDLE_IDENTIFIER=com.hanlinzhou.SameDeviceCarPlayPoC python3 Tools/generate_project.py
 
       - name: Build (unsigned)
         run: |
