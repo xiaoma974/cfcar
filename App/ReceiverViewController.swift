@@ -3269,7 +3269,8 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
         carPlaySessionStarted = false
         canvasRestartedFor = nil
         receiver.easyConnOutput.onProbeFailed = nil
-        receiver.easyConnOutput.onCanvas = nil
+        // 注意：onCanvas 是持久回调（setupReceiver 里设置一次），这里不能清空。
+        // 否则 stop 后再启动，车机报画布不再触发 pendingCarPlayStart，CarPlay 源起不来 → 黑屏。
         networkStartupTask?.cancel()
         networkStartupTask = nil
         networkAttempt = nil
