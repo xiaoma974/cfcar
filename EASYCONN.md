@@ -1,59 +1,59 @@
-# 春风 EasyConn 输出项（基于上游 1.0.6 的最小改动）
+# 春风 EasyConn 输出项（基于 1.3 内核，小马修改）
 
-**改动范围：只有 `App/ReceiverViewController.swift` 一个文件**，7 处纯新增、0 处删除、0 处改写逻辑（唯一一行"改写"是等价替换，见下）。其余 341 个文件与上游 1.0.6 逐字节一致（已用 SHA256 逐个比对），另外新增了这份说明文件。
+> 当前版本：CarWithin 1.3（小马修改版，版本号 1.3.0），从 1.2.0 修改版一路移植而来。
+> 最早在官方 1.0.6 上做最小移植，后经 1.1.1、1.2.0 迭代，现为完整移植版本。
 
 ## 做了什么
 
-在「当前输出」里新增条目 **春风 EasyConn**，位置紧跟「春风 6.2 寸」，归在「春风」分组。
+在「当前输出」里新增 **春风 EasyConn(小马修改)**，位置紧跟「浏览器」之后。
 
-它复用上游已有的春风 EasyConn/PXC 通路（TCP 10920/10921/10922，探测 10930），只是多了一个独立入口：
+它完全走独立的小马输出端 `CfMotoEasyConnOutput`（`App/XIAOMA*.swift` 整套），**不经过官方 5 寸 / 6.2 寸的 `CfmotoOutput` 通路**。官方线路原样保留，互不影响。
 
-| # | 位置 | 改动 |
-|---|---|---|
-| 1 | `enum HeadUnitOutput` | 追加 case `cfmotoEasyConn`（**追加在最后**，`headUnitOutputV2` 存 rawValue，插中间会改已有选项的含义） |
-| 2 | `menuOrder` | `.cfmoto5, .cfmoto62, .cfmotoEasyConn, .cfmoto700MT, …` |
-| 3 | `title` | `case .cfmotoEasyConn: return CWL("春风 EasyConn")` |
-| 4 | `cfmotoProfile` | `case .cfmotoEasyConn: return .sixInch`（复用 1024×515 · 30 FPS · 4.5 Mbps） |
-| 5 | `cfmoto` | `self == .cfmoto5 \|\| self == .cfmoto62 \|\| self == .cfmotoEasyConn`（让连接卡片、仪表 Wi-Fi 判断、状态刷新都认它） |
-| 6 | `brands` 分组 | `(CWL("春风"), [.cfmoto5, .cfmoto62, .cfmotoEasyConn, …])` |
-| 7 | 连接设置页 | `case .cfmoto5, .cfmoto62, .cfmotoEasyConn:` —— 共用同一张 IP 输入卡片与说明 |
-| 7b | 画面页标题 | `let name = outputMode == .cfmoto5 ? … : …` → `let name = outputMode.title`（等价：`title` 对 5 寸/6.2 寸返回完全相同的字符串） |
+## 当前包含的功能
 
-## 为什么复用 6.2 寸的规格
+1. **输出模式**：`HeadUnitOutput.cfmotoEasyConn = 203`，菜单只保留 5 项（浏览器 / 春风 EasyConn / CarLife / CarLink / AirPlay）。
+2. **画面参数面板**（EasyConn 输出设置页）：
+   - 码率 / 帧率 / 关键帧间隔 / 编码档位（Baseline/Main/High）/ 画质优先
+   - 静止发 P 帧 / 静止补帧（静止判定/补帧码率上限/补帧画质/最小节省）
+   - 缓存深度 / 等关键帧上限 / 强制全关键帧 / 内容缩放
+   - 固定画布 / 启动等待画布 / 连不上自动停止
+3. **连接诊断**：端口测试（探测 10930）、测试图案、扫描车机。
+4. **车把按键**（音量键映射为功能键）。
+5. **蓝牙遥控 / BSD 盲区雷达**：底层能力保留，菜单已屏蔽（需要时再放开）。
+6. **日志**：内存环（设置页）+ 文件 + 网页 `:10950`，三处同源。
+7. **车辆名称**：默认 CFMOTO；**车辆按钮图标**：摩托车符号。
+8. **关于页「检查更新」**：跳转夸克网盘。
 
-CFMOTO 150SCF 的仪表要的就是 **1024×515** 画布（1.0.83 源码里的注释：*"a CFMOTO 150SCF asks for 1024x515, rounded to 1024x512"*），与上游 `.sixInch` 一致。所以先复用，不另造一套没验证过的参数。要单独调，把第 4 处的 `.sixInch` 换成新的 `CfmotoProfile(width:height:fps:bitrate:label:)` 即可。
+## 隔离开关
 
-## 没做的事（保持原始内容不变）
+`ReceiverConfiguration.cfmotoTuned`（1 个 Bool）是唯一隔离开关：
 
-- 没有引入 1.0.83 的 `CfMotoTuning` / `CfMotoVideoSource` / 调参卡片 / 手柄探针 / 方向键 / 日志页（那些属于完整移植，见 `CarWithin-1.0.83-改动清单.md` 第 3.8 节）；
-- 没改 `Info.plist`（仍是 `1.0.6 / 18`）、没改 `Tools/generate_project.py`、没改任何 `Sources/`；
-- 没新增 Swift 文件，所以不需要重新生成工程（`project.pbxproj` 不含新文件）。
+```swift
+if configuration.cfmotoTuned {
+    cfmotoEasyConn.start(...) / append(...)   // 小马输出
+} else {
+    cfmoto5 / cfmoto62 输出                    // 官方原样
+}
+```
+
+## 关键实现文件
+
+- 链路：`XIAOMAEasyConnLink` / `XIAOMALinkSession` / `XIAOMAControlChannelHandler` / `XIAOMAMediaChannelHandler`
+- 视频源：`XIAOMACfMotoVideoSource`（解码→letterbox→编码）
+- 编解码：`XIAOMAEasyConnH264Encoder` / `XIAOMAEasyConnH264Decoder`
+- 输出/面板/调参：`XIAOMACfMotoEasyConnOutput` / `XIAOMACfMotoEasyConnLink` / `XIAOMACfMotoEasyConnPanel` / `XIAOMACfMotoTuning`
+- 日志：`XIAOMACfMotoLogStore` / `XIAOMACfMotoLogServer` / `XIAOMACrashCatcher`
+- 周边：`XIAOMABsdRadarBLE` / `XIAOMAHandlebarProbe` / `XIAOMARemoteKeypadBLE`
 
 ## 编译验证
 
-推分支 `easyconn-1.0.6` 到 `XiAn-JackMa/cfmoto-150SCF`，GitHub Actions `build-ipa`（macos-15）实跑：
-
-| | |
-|---|---|
-| run | **45994248302**（head `75df887`） |
-| 结论 | **BUILD SUCCEEDED**，0 error / 7 warning |
-| 产物 | `CarWithin-1.0.108-unsigned.ipa`，3.8 MB，build 108 = 18 + run 90 |
-| 包内 | `certificate.p7b` / `leaf.cer` / `private.x963` 均已打入（带身份，可直接侧载测试） |
-| 已核对 | 二进制内含 `cfmotoEasyConn`（枚举 case 元数据），Bonjour 含 `_EasyConn._tcp` |
-
-另做了一次对照构建（临时分支 `easyconn-check`，已删除）：把标题换成更长的字符串后，编译产物里能直接搜到该字符串 —— 证明 `title` 的这个分支确实进了产物。
+- 1.2.0 修改版：CI `BUILD SUCCEEDED`（版本 1.0.90 / 1.2.0），IPA 含 MFI 证书。
+- 1.3 修改版：代码移植 + 工程生成 + 静态检查完成，CI 因 GitHub macOS runner 容量受限排队超时，需等 runner 恢复或本地编译。
 
 本机编译：
 
 ```sh
+python3 Tools/generate_project.py
 xcodebuild -project TDSCarKit.xcodeproj -scheme TDSCarKit \
   -configuration Release -sdk iphoneos CODE_SIGNING_ALLOWED=NO -derivedDataPath build
 ```
-
-装到手机后：首页「当前输出」→ 应能看到 **春风 EasyConn**（在「春风 6.2 寸」下面）→ 选它 → 「连接设置」填仪表 IP（留空则尝试同网段 .1）→ 启动本机 CarPlay。
-
-## 已知限制
-
-1. 行为与「春风 6.2 寸」相同（同一块画布、同一套 EasyConn 通路），区别只有入口名称；
-2. 没有 1.0.83 的可调参数（码率/帧率/关键帧/静态补位/端口测试/测试图案），需要按改动清单第 3.8 节做完整移植；
-3. 上游升级到 1.0.7+ 后要重做时，这 7 处都在 `HeadUnitOutput` 枚举附近，用 `grep -n '春风' App/ReceiverViewController.swift` 就能定位（改动清单 7.4 节有完整验证命令表）。
